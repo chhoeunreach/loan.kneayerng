@@ -1,0 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../providers/auth_provider.dart';
+import '../../features/auth/presentation/screens/customer_login_screen.dart';
+import '../../features/auth/presentation/screens/login_type_screen.dart';
+import '../../features/auth/presentation/screens/splash_screen.dart';
+import '../../features/auth/presentation/screens/staff_login_screen.dart';
+import '../../features/customer/presentation/screens/aba_khqr_screen.dart';
+import '../../features/customer/presentation/screens/customer_loan_detail_screen.dart';
+import '../../features/customer/presentation/screens/customer_loans_screen.dart';
+import '../../features/customer/presentation/screens/customer_profile_screen.dart';
+import '../../features/customer_dashboard/presentation/screens/customer_dashboard_screen.dart';
+import '../../features/staff/presentation/screens/id_card_scan_screen.dart';
+import '../../features/staff/presentation/screens/offline_sync_screen.dart';
+import '../../features/staff/presentation/screens/loan_print_screen.dart';
+import '../../features/customer/domain/models/loan_model.dart';
+import '../../features/staff/presentation/screens/staff_calculate_screen.dart';
+import '../../features/staff/presentation/screens/staff_customer_detail_screen.dart';
+import '../../features/staff/presentation/screens/staff_loan_create_screen.dart';
+import '../../features/staff/presentation/screens/staff_loan_detail_screen.dart';
+import '../../features/staff/presentation/screens/staff_collection_visit_screen.dart';
+import '../../features/staff/presentation/screens/staff_loans_screen.dart';
+import '../../features/staff/presentation/screens/staff_customer_list_screen.dart';
+import '../../features/staff_dashboard/presentation/screens/staff_dashboard_screen.dart';
+import '../../features/chat/presentation/screens/chat_detail_screen.dart';
+import '../../features/chat/presentation/screens/customer_chat_inbox_screen.dart';
+import '../../features/chat/presentation/screens/staff_chat_inbox_screen.dart';
+import '../../features/chat/domain/models/chat_channel.dart';
+import '../../shared/presentation/screens/gps_tracking_screen.dart';
+import '../../features/settings/presentation/screens/server_settings_screen.dart';
+
+class AppRoutes {
+  static const splash = '/';
+  static const loginType = '/login-type';
+  static const staffLogin = '/staff/login';
+  static const customerLogin = '/customer/login';
+
+  // Staff
+  static const staffDashboard = '/staff/dashboard';
+  static const staffCustomers = '/staff/customers';
+  static const staffLateCustomers = '/staff/customers/late';
+  static const staffCustomerDetail = '/staff/customers/:id';
+  static const staffCustomerCreate = '/staff/customers/create';
+  static const staffLoans = '/staff/loans';
+  static const staffCalculate = '/staff/calculate';
+  static const staffLoanCreate = '/staff/loans/create';
+  static const staffLoanEdit = '/staff/loans/:id/edit';
+  static const staffLoanDetail = '/staff/loans/:id';
+  static const staffLoanPrint = '/staff/loans/:id/print';
+  static const staffPaymentCreate = '/staff/payments/create';
+  static const staffVisitCreate = '/staff/visits/create';
+  static const staffGps = '/staff/gps';
+  static const staffChats = '/staff/chats';
+  static const staffChatDetail = '/staff/chats/:id';
+  static const staffSettings = '/staff/settings';
+
+  // Customer
+  static const customerHome = '/customer/home';
+  static const customerLoans = '/customer/loans';
+  static const customerLoanDetail = '/customer/loans/:id';
+  static const customerPay = '/customer/pay';
+  static const customerKhqr = '/customer/khqr';
+  static const customerGps = '/customer/gps';
+  static const customerChats = '/customer/chats';
+  static const customerChatDetail = '/customer/chats/:id';
+  static const customerProfile = '/customer/profile';
+  static const customerSettings = '/customer/settings';
+
+  // Shared
+  static const idCardScan = '/id-card-scan';
+  static const offlineSync = '/offline-sync';
+  static const settings = '/settings';
+}
+
+GoRouter createRouter(AuthProvider auth) {
+  return GoRouter(
+    initialLocation: AppRoutes.splash,
+    refreshListenable: auth,
+    redirect: (context, state) {
+      final isSplash = state.matchedLocation == AppRoutes.splash;
+      final isAuthFlow = state.matchedLocation == AppRoutes.loginType ||
+          state.matchedLocation == AppRoutes.staffLogin ||
+          state.matchedLocation == AppRoutes.customerLogin;
+      final isSettings = state.matchedLocation == AppRoutes.settings;
+
+      if (auth.initializing) {
+        return isSplash ? null : AppRoutes.splash;
+      }
+
+      final session = auth.session;
+      if (session == null) {
+        if (isSplash) return AppRoutes.customerLogin;
+        return isAuthFlow || isSettings ? null : AppRoutes.customerLogin;
+      }
+
+      final isInStaff = state.matchedLocation.startsWith('/staff');
+      final isInCustomer = state.matchedLocation.startsWith('/customer');
+
+      if (session.userType == 'staff') {
+        if (isInCustomer) return AppRoutes.staffDashboard;
+        return isAuthFlow || isSplash ? AppRoutes.staffDashboard : null;
+      } else {
+        if (isInStaff) return AppRoutes.customerHome;
+        return isAuthFlow || isSplash ? AppRoutes.customerHome : null;
+      }
+    },
+    routes: [
+      GoRoute(path: AppRoutes.splash, builder: (_, __) => const SplashScreen()),
+      GoRoute(
+          path: AppRoutes.loginType,
+          builder: (_, __) => const LoginTypeScreen()),
+      GoRoute(
+          path: AppRoutes.staffLogin,
+          builder: (_, __) => const StaffLoginScreen()),
+      GoRoute(
+          path: AppRoutes.customerLogin,
+          builder: (_, __) => const CustomerLoginScreen()),
+
+      // Staff
+      GoRoute(
+          path: AppRoutes.staffDashboard,
+          builder: (_, __) => const StaffDashboardScreen()),
+      GoRoute(
+          path: AppRoutes.staffCustomers,
+          builder: (_, __) => const StaffCustomerListScreen()),
+      GoRoute(
+          path: AppRoutes.staffLateCustomers,
+          builder: (_, __) => const StaffCustomerListScreen(lateOnly: true)),
+      GoRoute(
+        path: AppRoutes.staffCustomerDetail,
+        builder: (_, state) => StaffCustomerDetailScreen(
+            customerId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0),
+      ),
+      GoRoute(
+          path: AppRoutes.staffCustomerCreate,
+          builder: (_, __) => const IdCardScanScreen()),
+      GoRoute(
+          path: AppRoutes.staffLoans,
+          builder: (_, __) => const StaffLoansScreen()),
+      GoRoute(
+          path: AppRoutes.staffCalculate,
+          builder: (_, __) => const StaffCalculateScreen()),
+      GoRoute(
+          path: AppRoutes.staffLoanCreate,
+          builder: (_, __) => const StaffLoanCreateScreen()),
+      GoRoute(
+        path: AppRoutes.staffLoanEdit,
+        builder: (_, state) => StaffLoanCreateScreen(
+          loanId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.staffLoanDetail,
+        builder: (_, state) => StaffLoanDetailScreen(
+            loanId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0),
+      ),
+      GoRoute(
+        path: AppRoutes.staffLoanPrint,
+        builder: (_, state) => LoanPrintScreen(
+          loan: state.extra! as LoanModel,
+        ),
+      ),
+      GoRoute(
+          path: AppRoutes.staffPaymentCreate,
+          builder: (_, __) => const StaffLoansScreen()),
+      GoRoute(
+          path: AppRoutes.staffVisitCreate,
+          builder: (_, __) => const StaffCollectionVisitScreen()),
+      GoRoute(
+          path: AppRoutes.staffGps,
+          builder: (_, __) => const GpsTrackingScreen()),
+      GoRoute(
+          path: AppRoutes.staffChats,
+          builder: (_, __) => const StaffChatInboxScreen()),
+      GoRoute(
+        path: AppRoutes.staffChatDetail,
+        builder: (_, state) => ChatDetailScreen(
+          threadId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+          isCustomer: false,
+          channel: state.extra is ChatChannel
+              ? state.extra as ChatChannel
+              : ChatChannel.live,
+        ),
+      ),
+      GoRoute(
+          path: AppRoutes.staffSettings,
+          builder: (_, __) => const ServerSettingsScreen()),
+
+      // Customer
+      GoRoute(
+          path: AppRoutes.customerHome,
+          builder: (_, __) => const CustomerDashboardScreen()),
+      GoRoute(
+          path: AppRoutes.customerLoans,
+          builder: (_, __) => const CustomerLoansScreen()),
+      GoRoute(
+        path: AppRoutes.customerLoanDetail,
+        builder: (_, state) => CustomerLoanDetailScreen(
+            loanId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0),
+      ),
+      GoRoute(
+          path: AppRoutes.customerPay,
+          builder: (_, __) => const AbaKhqrScreen()),
+      GoRoute(
+          path: AppRoutes.customerKhqr,
+          builder: (_, __) => const AbaKhqrScreen()),
+      GoRoute(
+          path: AppRoutes.customerChats,
+          builder: (_, __) => const CustomerChatInboxScreen()),
+      GoRoute(
+        path: AppRoutes.customerChatDetail,
+        builder: (_, state) => ChatDetailScreen(
+          threadId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+          isCustomer: true,
+          channel: state.extra is ChatChannel
+              ? state.extra as ChatChannel
+              : ChatChannel.telegram,
+        ),
+      ),
+      GoRoute(
+          path: AppRoutes.customerGps,
+          builder: (_, __) => const GpsTrackingScreen()),
+      GoRoute(
+          path: AppRoutes.customerProfile,
+          builder: (_, __) => const CustomerProfileScreen()),
+      GoRoute(
+          path: AppRoutes.customerSettings,
+          builder: (_, __) => const ServerSettingsScreen()),
+
+      // Shared
+      GoRoute(
+          path: AppRoutes.idCardScan,
+          builder: (_, __) => const IdCardScanScreen()),
+      GoRoute(
+          path: AppRoutes.offlineSync,
+          builder: (_, __) => const OfflineSyncScreen()),
+      GoRoute(
+          path: AppRoutes.settings,
+          builder: (_, __) => const ServerSettingsScreen()),
+    ],
+  );
+}
+
+GoRouter routerOf(BuildContext context) =>
+    Provider.of<GoRouter>(context, listen: false);

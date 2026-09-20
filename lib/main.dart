@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:provider/provider.dart';
+
+import 'app.dart';
+import 'core/config/app_config.dart';
+import 'core/constants/storage_keys.dart';
+import 'core/network/auth_event_bus.dart';
+import 'core/network/auth_interceptor.dart';
+import 'core/network/dio_client.dart';
+import 'core/routing/app_router.dart';
+import 'core/storage/secure_storage_service.dart';
+import 'features/auth/data/auth_repository.dart';
+import 'features/auth/data/auth_service.dart';
+import 'features/customer/data/repositories/customer_repository.dart';
+import 'features/customer/data/repositories/loan_repository.dart';
+import 'features/customer/data/repositories/payment_repository.dart';
+import 'features/chat/data/chat_repository.dart';
+import 'features/staff/data/staff_loan_repository.dart';
+import 'providers/auth_provider.dart';
+import 'providers/chat_provider.dart';
+import 'providers/customer_providers.dart';
+import 'providers/server_provider.dart';
+import 'providers/staff_providers.dart';
+import 'repositories/staff_repository.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Hive.initFlutter();
+
+  runApp(const _Bootstrap());
+}
+
+class _Bootstrap extends StatelessWidget {
+  const _Bootstrap();
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [
+        Provider<AppConfig>(create: (_) => AppConfig.fromEnvironment()),
+        Provider<SecureStorageService>(create: (_) => SecureStorageService()),
+        Provider<AuthEventBus>(create: (_) => AuthEventBus()),
+        ChangeNotifierProvider<ServerProvider>(
+          create: (context) => ServerProvider(
+            config: context.read<AppConfig>(),
+            storage: context.read<SecureStorageService>(),
+          )..init(),
+        ),
+        ProxyProvider3<ServerProvider, SecureStorageService, AuthEventBus,
+            DioClient>(
+          update: (_, server, storage, authEvents, __) {
+            final interceptor = AuthInterceptor(
+              readToken: () async => await storage.read(key: StorageKeys.token),
+              onUnauthorized: () async =>
+                  await authEvents.onUnauthorized?.call(),
+            );
+            return DioClient(
+              config: AppConfig(baseUrl: server.baseUrl),
+              interceptors: [interceptor],
+            );
+          },
+        ),
+        ProxyProvider<DioClient, AuthService>(
+          update: (_, dio, __) => AuthService(dio),
+        ),
+        ProxyProvider3<AuthService, DioClient, SecureStorageService,
+            AuthRepository>(
+          update: (_, service, dio, storage, __) => AuthRepository(
+            service: service,
+            authedClient: dio,
+            storage: storage,
+          ),
+        ),
+        ProxyProvider<DioClient, CustomerRepository>(
+          update: (_, dio, __) => CustomerRepository(dio),
+        ),
+        ProxyProvider<DioClient, LoanRepository>(
+          update: (_, dio, __) => LoanRepository(dio),
+        ),
+        ProxyProvider<DioClient, PaymentRepository>(
+          update: (_, dio, __) => PaymentRepository(dio),
+        ),
+        ProxyProvider<DioClient, StaffRepository>(
+          update: (_, dio, __) => StaffRepository(dio),
+        ),
+        ProxyProvider<DioClient, StaffLoanRepository>(
+          update: (_, dio, __) => StaffLoanRepository(dio),
+        ),
+        ProxyProvider<DioClient, ChatRepository>(
+          update: (_, dio, __) => ChatRepository(dio),
+        ),
+        ChangeNotifierProxyProvider2<AuthRepository, SecureStorageService,
+            AuthProvider>(
+          create: (context) => AuthProvider(
+            repository: context.read<AuthRepository>(),
+            authEvents: context.read<AuthEventBus>(),
+          )..init(),
+          update: (context, repo, storage, auth) {
+            auth ??= AuthProvider(
+                repository: repo, authEvents: context.read<AuthEventBus>());
+            auth.updateRepository(repo);
+            return auth;
+          },
+        ),
+        ChangeNotifierProxyProvider<CustomerRepository,
+            CustomerProfileProvider>(
+          create: (context) =>
+              CustomerProfileProvider(context.read<CustomerRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? CustomerProfileProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<CustomerRepository,
+            CustomerDashboardProvider>(
+          create: (context) =>
+              CustomerDashboardProvider(context.read<CustomerRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? CustomerDashboardProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<LoanRepository, CustomerLoansProvider>(
+          create: (context) =>
+              CustomerLoansProvider(context.read<LoanRepository>())..refresh(),
+          update: (_, repo, prev) => prev ?? CustomerLoansProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<LoanRepository, LoanDetailProvider>(
+          create: (context) =>
+              LoanDetailProvider(context.read<LoanRepository>()),
+          update: (_, repo, prev) => prev ?? LoanDetailProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<PaymentRepository, RecentPaymentsProvider>(
+          create: (context) =>
+              RecentPaymentsProvider(context.read<PaymentRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? RecentPaymentsProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<StaffRepository, StaffDashboardProvider>(
+          create: (context) =>
+              StaffDashboardProvider(context.read<StaffRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? StaffDashboardProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<StaffRepository, StaffCustomersProvider>(
+          create: (context) =>
+              StaffCustomersProvider(context.read<StaffRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? StaffCustomersProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<StaffRepository,
+            StaffLateCustomersProvider>(
+          create: (context) =>
+              StaffLateCustomersProvider(context.read<StaffRepository>())
+                ..refresh(),
+          update: (_, repo, prev) => prev ?? StaffLateCustomersProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<ChatRepository, ChatProvider>(
+          create: (context) => ChatProvider(context.read<ChatRepository>()),
+          update: (_, repo, prev) => prev ?? ChatProvider(repo),
+        ),
+        ProxyProvider<AuthProvider, GoRouter>(
+          update: (_, auth, __) => createRouter(auth),
+        ),
+      ],
+      child: const KneaYerngLoanApp(),
+    );
+  }
+}
