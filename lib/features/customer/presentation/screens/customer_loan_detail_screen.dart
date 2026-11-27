@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/network/api_error_helper.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/widgets/app_button.dart';
+import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/status_badge.dart';
+import '../../../../providers/chat_provider.dart';
 import '../../../../providers/customer_providers.dart';
 import '../../../../shared/widgets/state_widgets.dart';
+import '../../../chat/domain/models/chat_channel.dart';
 import '../../domain/models/loan_model.dart';
 
 class CustomerLoanDetailScreen extends StatefulWidget {
@@ -59,7 +63,7 @@ class _CustomerLoanDetailScreenState extends State<CustomerLoanDetailScreen> {
                 const SizedBox(height: 24),
                 _buildHistorySection(loan.payments, loan.currency),
                 const SizedBox(height: 32),
-                _buildActionButtons(context),
+                _buildActionButtons(context, loan),
                 const SizedBox(height: 32),
               ],
             );
@@ -160,19 +164,46 @@ class _CustomerLoanDetailScreenState extends State<CustomerLoanDetailScreen> {
         const SizedBox(height: 12),
         if (schedules.isEmpty) const Text('No schedules found'),
         ...schedules.map(
-          (s) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: CircleAvatar(
-              backgroundColor: s.status == 'paid' ? Colors.green.shade100 : Colors.grey.shade100,
-              child: Text(s.scheduleNo, style: const TextStyle(fontSize: 12)),
-            ),
-            title: Text(AppFormatters.formatDate(s.dueDate), style: const TextStyle(fontWeight: FontWeight.w500)),
-            subtitle: Text('Balance: ${AppFormatters.formatMoney(s.balance, currency)}'),
-            trailing: Text(
-              AppFormatters.formatMoney(s.amount, currency),
-              style: TextStyle(fontWeight: FontWeight.bold, color: s.status == 'paid' ? Colors.green : Colors.black),
-            ),
-          ),
+          (s) {
+            final isPaid = s.status.toLowerCase() == 'paid';
+            final isOverdue = s.status.toLowerCase() == 'overdue';
+            final badgeColor = isPaid
+                ? Colors.green
+                : isOverdue
+                    ? Colors.red
+                    : Colors.orange;
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CircleAvatar(
+                backgroundColor: badgeColor.withValues(alpha: 0.16),
+                child: Text(
+                  s.scheduleNo,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: badgeColor,
+                  ),
+                ),
+              ),
+              title: Text(AppFormatters.formatDate(s.dueDate),
+                  style: const TextStyle(fontWeight: FontWeight.w500)),
+              subtitle: Text(
+                'Balance: ${AppFormatters.formatMoney(s.balance, currency)} • ${s.status.toUpperCase()}',
+                style: TextStyle(color: isOverdue ? Colors.red : null),
+              ),
+              trailing: Text(
+                AppFormatters.formatMoney(s.amount, currency),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: isPaid
+                      ? Colors.green
+                      : isOverdue
+                          ? Colors.red
+                          : Colors.black,
+                ),
+              ),
+            );
+          },
         ),
       ],
     );
@@ -201,31 +232,68 @@ class _CustomerLoanDetailScreenState extends State<CustomerLoanDetailScreen> {
     );
   }
 
-  Widget _buildActionButtons(BuildContext context) {
+  Future<void> _openLoanChat(BuildContext context, LoanModel loan) async {
+    try {
+      final chatProvider = context.read<ChatProvider>();
+      final threadId = await chatProvider.createCustomerChat(
+        loanId: loan.id,
+        subject: 'Loan ${loan.loanNumber}',
+      );
+      if (!context.mounted) return;
+      if (threadId == null || threadId <= 0) {
+        AppSnackBar.showError(
+          context,
+          chatProvider.error ?? 'Failed to open chat',
+        );
+        return;
+      }
+      context.push(
+        '/customer/chats/$threadId',
+        extra: ChatChannel.live,
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  Widget _buildActionButtons(BuildContext context, LoanModel loan) {
+    PaymentScheduleModel? nextSchedule;
+    for (final s in loan.schedules) {
+      if (s.status.toLowerCase() != 'paid' && s.balance > 0) {
+        nextSchedule = s;
+        break;
+      }
+    }
+    final payAmount = nextSchedule != null && nextSchedule.balance > 0
+        ? nextSchedule.balance
+        : loan.balanceAmount;
+    final paymentArgs = <String, dynamic>{
+      'loanId': loan.id,
+      if (nextSchedule != null) 'scheduleId': nextSchedule.id,
+      'amount': payAmount,
+      'currency': loan.currency,
+    };
+
     return Column(
       children: [
-        AppButton(text: 'Pay Now', onPressed: () => context.push(AppRoutes.customerKhqr)),
+        AppButton(
+          text: 'Pay Now (KHQR)',
+          onPressed: () =>
+              context.push(AppRoutes.customerKhqr, extra: paymentArgs),
+        ),
         const SizedBox(height: 12),
         AppButton(
           text: 'Upload Payment Proof',
           isOutlined: true,
-          onPressed: () => context.push(AppRoutes.customerPay),
+          onPressed: () =>
+              context.push(AppRoutes.customerPay, extra: paymentArgs),
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: AppButton(
-                text: 'Chat Staff',
-                isOutlined: true,
-                onPressed: () => context.push(AppRoutes.customerChats),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: AppButton(text: 'Receipt', isOutlined: true, onPressed: () {}),
-            ),
-          ],
+        AppButton(
+          text: 'Chat Staff About This Loan',
+          isOutlined: true,
+          onPressed: () => _openLoanChat(context, loan),
         ),
       ],
     );

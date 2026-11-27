@@ -64,15 +64,15 @@ loan,installment,payment,customer,collection,finance,KNEAYERNG
 
 Required by Apple. Current checks returned `404` for:
 
-- `https://pos.kneayerng.com/support`
-- `https://pos.kneayerng.com/contact`
+- `https://pos.kytech.info/support`
+- `https://pos.kytech.info/contact`
 
 Create a working support page, then enter its URL in App Store Connect.
 
 Suggested URL:
 
 ```text
-https://pos.kneayerng.com/support
+https://pos.kytech.info/support
 ```
 
 The page should include at least:
@@ -87,13 +87,13 @@ The page should include at least:
 Required by Apple. Current check returned `404` for:
 
 ```text
-https://pos.kneayerng.com/privacy-policy
+https://pos.kytech.info/privacy-policy
 ```
 
 Create a working privacy policy page, then enter:
 
 ```text
-https://pos.kneayerng.com/privacy-policy
+https://pos.kytech.info/privacy-policy
 ```
 
 The policy should explain:
@@ -142,7 +142,7 @@ Username: KY0021
 Password: 090569070
 
 Please use the Staff Login option. The app connects to:
-https://pos.kneayerng.com
+https://pos.kytech.info
 
 Main features to test:
 - Staff dashboard

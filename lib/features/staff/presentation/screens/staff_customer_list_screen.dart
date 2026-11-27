@@ -7,6 +7,7 @@ import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/utils/string_safety.dart';
 import '../../../../core/widgets/app_snackbar.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../../core/widgets/customer_card.dart';
 import '../../../../features/customer/domain/models/loan_model.dart';
 import '../../../../providers/staff_providers.dart';
@@ -133,21 +134,22 @@ class _LateLoansListScreenState extends State<_LateLoansListScreen> {
 
   Future<void> _loadProfilePhotos(List<LoanModel> loans, int generation) async {
     final repository = context.read<StaffLoanRepository>();
-    for (final loan in loans) {
+    final missing = loans
+        .where((loan) => loan.customerPhotoUrl.trim().isEmpty)
+        .toList();
+    const chunkSize = 8;
+    for (var i = 0; i < missing.length; i += chunkSize) {
       if (!mounted || generation != _loadGeneration) return;
-      if (loan.customerPhotoUrl.isNotEmpty) continue;
-      try {
-        final detail = await repository.getLoanDetail(loan.id);
-        if (!mounted || generation != _loadGeneration) return;
-        if (detail.customerPhotoUrl.isEmpty) continue;
-        setState(() {
-          _loans = _loans
-              .map((item) => item.id == detail.id ? detail : item)
-              .toList();
-        });
-      } catch (_) {
-        // Keep initials avatar when the detail request fails.
-      }
+      final batch = missing.skip(i).take(chunkSize).toList();
+      final updatedById =
+          await repository.fetchMissingPhotosBatch(batch, concurrency: chunkSize);
+      if (!mounted || generation != _loadGeneration) return;
+      if (updatedById.isEmpty) continue;
+      setState(() {
+        _loans = _loans
+            .map((item) => updatedById[item.id] ?? item)
+            .toList();
+      });
     }
   }
 
@@ -603,15 +605,16 @@ class _LateCustomerAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: Theme.of(context).colorScheme.primaryContainer,
       ),
-      child: photoUrl.trim().isNotEmpty
-          ? Image.network(
-              photoUrl.trim(),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _LateCustomerInitial(
-                initial: initial,
-              ),
-            )
-          : _LateCustomerInitial(initial: initial),
+      child: AuthNetworkImage(
+        url: photoUrl,
+        width: 48,
+        height: 48,
+        memCacheWidth: 140,
+        memCacheHeight: 140,
+        showSpinner: false,
+        fit: BoxFit.cover,
+        fallback: _LateCustomerInitial(initial: initial),
+      ),
     );
   }
 }

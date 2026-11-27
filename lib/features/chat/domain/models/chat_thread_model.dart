@@ -4,6 +4,8 @@ class ChatThreadModel {
   const ChatThreadModel({
     required this.id,
     required this.threadNumber,
+    this.businessId,
+    this.locationId,
     required this.customerId,
     required this.customerName,
     required this.customerPhone,
@@ -36,6 +38,8 @@ class ChatThreadModel {
 
   final int id;
   final String threadNumber;
+  final int? businessId;
+  final int? locationId;
   final int? customerId;
   final String customerName;
   final String customerPhone;
@@ -79,6 +83,10 @@ class ChatThreadModel {
     return ChatThreadModel(
       id: parseInt(map['id']),
       threadNumber: parseString(map['thread_number']),
+      businessId:
+          map['business_id'] == null ? null : parseInt(map['business_id']),
+      locationId:
+          map['location_id'] == null ? null : parseInt(map['location_id']),
       customerId:
           map['customer_id'] == null ? null : parseInt(map['customer_id']),
       customerName: customerName,

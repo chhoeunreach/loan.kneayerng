@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-import '../core/network/auth_event_bus.dart';
-import '../core/network/api_exception.dart';
 import '../core/network/api_error_helper.dart';
+import '../core/network/api_exception.dart';
+import '../core/network/auth_event_bus.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/auth/models/auth_session.dart';
 
@@ -34,11 +34,24 @@ class AuthProvider extends ChangeNotifier {
     _repository = repository;
   }
 
+  bool hasPermission(String permission) =>
+      _session?.hasPermission(permission) ?? false;
+
+  int? get activeLocationId => _session?.selectedLocationId;
+
   Future<void> init() async {
     _initializing = true;
     notifyListeners();
     try {
       _session = await _repository.loadSession();
+      if (_session != null && _session!.isStaff) {
+        try {
+          _session = await _repository.fetchStaffMe(_session!);
+          await _repository.persistSession(_session!);
+        } catch (_) {
+          // Keep cached session if offline.
+        }
+      }
     } catch (_) {
       _session = null;
     } finally {
@@ -47,20 +60,41 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> loginStaff({required String username, required String password}) async {
+  Future<void> refreshStaffProfile() async {
+    final current = _session;
+    if (current == null || !current.isStaff) return;
+    _session = await _repository.fetchStaffMe(current);
+    await _repository.persistSession(_session!);
+    notifyListeners();
+  }
+
+  Future<void> selectBranch(int? locationId) async {
+    final current = _session;
+    if (current == null || !current.isStaff) return;
+    _session = locationId == null
+        ? current.copyWith(clearSelectedLocation: true)
+        : current.copyWith(selectedLocationId: locationId);
+    await _repository.persistSession(_session!);
+    notifyListeners();
+  }
+
+  Future<void> loginStaff(
+      {required String username, required String password}) async {
     await _run(() async {
-      _session = await _repository.loginStaff(username: username, password: password);
+      _session = await _repository.loginStaff(
+          username: username, password: password);
     });
   }
 
-  Future<void> loginCustomer({required String identifier, required String password}) async {
+  Future<void> loginCustomer(
+      {required String identifier, required String password}) async {
     await _run(() async {
-      _session = await _repository.loginCustomer(identifier: identifier, password: password);
+      _session = await _repository.loginCustomer(
+          identifier: identifier, password: password);
     });
   }
 
   Future<void> logout() async {
-    // Avoid re-entrant loops from 401 interceptor.
     _authEvents.onUnauthorized = null;
     try {
       await _repository.logout();

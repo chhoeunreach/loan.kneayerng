@@ -33,23 +33,46 @@ class ChatRepository {
     ChatChannel channel = ChatChannel.live,
   }) =>
       _getChats(isCustomer: true, channel: channel);
-  Future<List<ChatThreadModel>> getStaffChats(
-          {ChatChannel channel = ChatChannel.live}) =>
-      _getChats(isCustomer: false, channel: channel);
+  Future<List<ChatThreadModel>> getStaffChats({
+    ChatChannel channel = ChatChannel.live,
+    int? locationId,
+    String? scope,
+  }) =>
+      _getChats(
+        isCustomer: false,
+        channel: channel,
+        locationId: locationId,
+        scope: scope,
+      );
 
   // Alias for requested API.
   Future<List<ChatThreadModel>> getChats({
     required bool isCustomer,
     ChatChannel channel = ChatChannel.live,
+    int? locationId,
+    String? scope,
   }) =>
-      _getChats(isCustomer: isCustomer, channel: channel);
+      _getChats(
+        isCustomer: isCustomer,
+        channel: channel,
+        locationId: locationId,
+        scope: scope,
+      );
 
   Future<List<ChatThreadModel>> _getChats({
     required bool isCustomer,
     ChatChannel channel = ChatChannel.live,
+    int? locationId,
+    String? scope,
   }) async {
-    final res =
-        await _client.get<dynamic>('${_base(isCustomer, channel)}/chats');
+    final res = await _client.get<dynamic>(
+      '${_base(isCustomer, channel)}/chats',
+      queryParameters: {
+        if (!isCustomer && locationId != null && locationId > 0)
+          'location_id': locationId,
+        if (!isCustomer && scope != null && scope.isNotEmpty) 'scope': scope,
+      },
+    );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to load chats' : api.message;
@@ -61,6 +84,7 @@ class ChatRepository {
   Future<ChatThreadModel> createCustomerChat({
     int? loanId,
     int? staffId,
+    int? locationId,
     String? subject,
     required String type,
     String? priority,
@@ -69,6 +93,7 @@ class ChatRepository {
           isCustomer: true,
           loanId: loanId,
           staffId: staffId,
+          locationId: locationId,
           subject: subject,
           type: type,
           priority: priority);
@@ -77,6 +102,7 @@ class ChatRepository {
     int? customerId,
     int? loanId,
     int? staffId,
+    int? locationId,
     String? subject,
     required String type,
     String? priority,
@@ -88,6 +114,7 @@ class ChatRepository {
         customerId: customerId,
         loanId: loanId,
         staffId: staffId,
+        locationId: locationId,
         subject: subject,
         type: type,
         priority: priority,
@@ -100,6 +127,7 @@ class ChatRepository {
     int? customerId,
     int? loanId,
     int? staffId,
+    int? locationId,
     String? subject,
     required String type,
     String? priority,
@@ -110,6 +138,7 @@ class ChatRepository {
         customerId: customerId,
         loanId: loanId,
         staffId: staffId,
+        locationId: locationId,
         subject: subject,
         type: type,
         priority: priority,
@@ -121,6 +150,7 @@ class ChatRepository {
     int? customerId,
     int? loanId,
     int? staffId,
+    int? locationId,
     String? subject,
     required String type,
     String? priority,
@@ -131,6 +161,7 @@ class ChatRepository {
         if (customerId != null) 'customer_id': customerId,
         if (loanId != null) 'loan_id': loanId,
         if (staffId != null) 'staff_id': staffId,
+        if (locationId != null && locationId > 0) 'location_id': locationId,
         if (subject != null) 'subject': subject,
         'type': type,
         if (priority != null) 'priority': priority,

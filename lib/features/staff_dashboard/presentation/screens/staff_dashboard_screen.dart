@@ -9,10 +9,12 @@ import '../../../../core/routing/app_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/utils/string_safety.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../../features/customer/domain/models/loan_model.dart';
 import '../../../../features/staff/data/staff_loan_repository.dart';
 import '../../../../models/staff_dashboard_model.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../../../providers/notification_provider.dart';
 import '../../../../providers/staff_providers.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 
@@ -30,12 +32,16 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadLoans());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadLoans();
+      context.read<NotificationProvider>().refresh(isCustomer: false);
+    });
   }
 
   Future<void> _refresh() async {
     await Future.wait([
       context.read<StaffDashboardProvider>().refresh(),
+      context.read<NotificationProvider>().refresh(isCustomer: false),
       _loadLoans(),
     ]);
   }
@@ -43,10 +49,24 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   Future<void> _loadLoans() async {
     setState(() => _loadingLoans = true);
     try {
+      final locationId = context.read<AuthProvider>().activeLocationId;
+      final repo = context.read<StaffLoanRepository>();
       final loans =
-          await context.read<StaffLoanRepository>().getLoans(status: 'active');
+          await repo.getLoans(status: 'active', locationId: locationId);
       if (!mounted) return;
-      setState(() => _loans = loans.take(6).toList());
+      final preview = loans.take(6).toList();
+      setState(() => _loans = preview);
+
+      final updatedById =
+          await repo.fetchMissingPhotosBatch(preview, concurrency: 6);
+      if (!mounted) return;
+      if (updatedById.isNotEmpty) {
+        setState(() {
+          _loans = _loans
+              .map((item) => updatedById[item.id] ?? item)
+              .toList();
+        });
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _loans = const []);
@@ -58,9 +78,16 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final session = context.watch<AuthProvider>().session;
+    final auth = context.watch<AuthProvider>();
+    final session = auth.session;
     final dashboard = context.watch<StaffDashboardProvider>();
+    final notifications = context.watch<NotificationProvider>();
     final data = dashboard.data;
+
+    final visibleActions = _quickActions.where((item) {
+      if (item.permission == null) return true;
+      return auth.hasPermission(item.permission!);
+    }).toList();
 
     return Scaffold(
       extendBody: true,
@@ -80,6 +107,40 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                 style: TextStyle(fontWeight: FontWeight.w800),
               ),
               actions: [
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: t.t('notifications'),
+                      onPressed: () =>
+                          context.push(AppRoutes.staffNotifications),
+                      icon: const Icon(Icons.notifications_outlined),
+                    ),
+                    if (notifications.unreadCount > 0)
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: Colors.red,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            notifications.unreadCount > 9
+                                ? '9+'
+                                : '${notifications.unreadCount}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 IconButton(
                   onPressed: () => context.push(AppRoutes.settings),
                   icon: const Icon(Icons.settings_outlined),
@@ -102,6 +163,54 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (session != null && session.locations.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFD0E7F0)),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<int?>(
+                              isExpanded: true,
+                              value: session.selectedLocationId,
+                              hint: Text(t.t('selectBranch')),
+                              items: [
+                                if (session.isOwnerOrAdmin ||
+                                    session.locations.length > 1)
+                                  DropdownMenuItem<int?>(
+                                    value: null,
+                                    child: Text(
+                                      t.t('allBranches'),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ...session.locations.map(
+                                  (loc) => DropdownMenuItem<int?>(
+                                    value: loc.id,
+                                    child: Text(
+                                      loc.name,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              onChanged: (value) async {
+                                await context
+                                    .read<AuthProvider>()
+                                    .selectBranch(value);
+                                if (mounted) _refresh();
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: _DashboardStats(
@@ -128,10 +237,10 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 20),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: _QuickActionGrid(
-                        items: _quickActions,
+                        items: visibleActions,
                       ),
                     ),
                     const SizedBox(height: 100),
@@ -184,16 +293,24 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
 
   static const _quickActions = [
     _QuickAction(
-        'Customers', Icons.people, AppRoutes.staffCustomers, Colors.blue),
+        'Customers', Icons.people, AppRoutes.staffCustomers, Colors.blue,
+        permission: 'loan.customer.view'),
     _QuickAction(
-        'Loans', Icons.assignment, AppRoutes.staffLoans, Colors.indigo),
+        'Loans', Icons.assignment, AppRoutes.staffLoans, Colors.indigo,
+        permission: 'loan.view'),
     _QuickAction(
-        'Payments', Icons.add_card, AppRoutes.staffPaymentCreate, Colors.green),
+        'Payments', Icons.add_card, AppRoutes.staffPaymentCreate, Colors.green,
+        permission: 'loan.payment.receive'),
+    _QuickAction(
+        'Proofs', Icons.fact_check, AppRoutes.staffPaymentProofs, Colors.pink,
+        permission: 'loan.payment.approve_proof'),
     _QuickAction(
         'Visits', Icons.location_on, AppRoutes.staffVisitCreate, Colors.orange),
-    _QuickAction('GPS', Icons.map, AppRoutes.staffGps, Colors.teal),
+    _QuickAction('GPS', Icons.map, AppRoutes.staffGps, Colors.teal,
+        permission: 'loan.location.view'),
     _QuickAction(
-        'ID Scan', Icons.badge, AppRoutes.staffCustomerCreate, Colors.purple),
+        'ID Scan', Icons.badge, AppRoutes.staffCustomerCreate, Colors.purple,
+        permission: 'loan.customer.create'),
     _QuickAction('Sync', Icons.sync, AppRoutes.offlineSync, Colors.cyan),
     _QuickAction(
         'Settings', Icons.settings, AppRoutes.settings, Colors.blueGrey),
@@ -681,29 +798,24 @@ class _SmallAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: AppColors.primary.withValues(alpha: 0.12),
       ),
-      child: photoUrl.trim().isEmpty
-          ? Center(
-              child: Text(
-                initial,
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            )
-          : Image.network(
-              photoUrl.trim(),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Center(
-                child: Text(
-                  initial,
-                  style: const TextStyle(
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
+      child: AuthNetworkImage(
+        url: photoUrl,
+        width: 40,
+        height: 40,
+        memCacheWidth: 120,
+        memCacheHeight: 120,
+        showSpinner: false,
+        fit: BoxFit.cover,
+        fallback: Center(
+          child: Text(
+            initial,
+            style: const TextStyle(
+              color: AppColors.primary,
+              fontWeight: FontWeight.w900,
             ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -839,10 +951,12 @@ class _QuickActionGrid extends StatelessWidget {
 }
 
 class _QuickAction {
-  const _QuickAction(this.title, this.icon, this.route, this.color);
+  const _QuickAction(this.title, this.icon, this.route, this.color,
+      {this.permission});
 
   final String title;
   final IconData icon;
   final String route;
   final Color color;
+  final String? permission;
 }

@@ -91,15 +91,70 @@ class LoanModel {
   final String coBorrowerName;
   final String coBorrowerPhone;
 
+  LoanModel copyWith({String? customerPhotoUrl}) => LoanModel(
+        id: id,
+        loanNumber: loanNumber,
+        status: status,
+        loanDate: loanDate,
+        principalAmount: principalAmount,
+        totalPayable: totalPayable,
+        paidAmount: paidAmount,
+        balanceAmount: balanceAmount,
+        overdueAmount: overdueAmount,
+        currency: currency,
+        nextDueDate: nextDueDate,
+        customerId: customerId,
+        customerName: customerName,
+        customerPhone: customerPhone,
+        interestRate: interestRate,
+        interestType: interestType,
+        durationMonths: durationMonths,
+        paymentFrequency: paymentFrequency,
+        firstDueDate: firstDueDate,
+        downPayment: downPayment,
+        penaltyType: penaltyType,
+        penaltyAmount: penaltyAmount,
+        note: note,
+        businessLocationId: businessLocationId,
+        assignedCollectorId: assignedCollectorId,
+        scheduleTotal: scheduleTotal,
+        schedulePaidTotal: schedulePaidTotal,
+        scheduleUnpaidTotal: scheduleUnpaidTotal,
+        payoffAmount: payoffAmount,
+        customerKhmerName: customerKhmerName,
+        customerIdCardNumber: customerIdCardNumber,
+        customerAddress: customerAddress,
+        customerPhotoUrl: customerPhotoUrl ?? this.customerPhotoUrl,
+        files: files,
+        items: items,
+        schedules: schedules,
+        payments: payments,
+        printAssets: printAssets,
+        sourceInvoiceNo: sourceInvoiceNo,
+        locationName: locationName,
+        createdByName: createdByName,
+        coBorrowerName: coBorrowerName,
+        coBorrowerPhone: coBorrowerPhone,
+      );
+
   factory LoanModel.fromJson(Map<String, dynamic> json) {
     final summary = parseMap(json['loan_summary']);
-    final source = summary.isEmpty ? json : {...summary, ...json};
+    final source = <String, dynamic>{...summary};
+    for (final entry in json.entries) {
+      final val = entry.value;
+      if (val == null) continue;
+      if (val is String && val.trim().isEmpty) continue;
+      if (val is List && val.isEmpty && source[entry.key] is List) continue;
+      if (val is Map && val.isEmpty && source[entry.key] is Map) continue;
+      source[entry.key] = val;
+    }
     final currency = parseString(source['currency']);
     final productName = parseString(source['product_name']);
     final imeiOrSerial = parseString(source['imei_or_serial']);
     final items =
         parseList(source['items'], (e) => LoanItemModel.fromJson(parseMap(e)));
     final customer = parseMap(source['customer']);
+    final customerProfile = parseMap(source['customer_profile']);
     final customerName = parseString(source['customer_name'] ??
             customer['name'] ??
             customer['english_name'] ??
@@ -114,9 +169,11 @@ class LoanModel {
     final files =
         parseList(source['files'], (e) => LoanFileModel.fromJson(parseMap(e)));
     String fileUrlFor(String category) {
+      final target = category.trim().toLowerCase();
       for (final file in files) {
-        if (file.category == category && file.url.isNotEmpty) {
-          return file.url;
+        if (file.category.trim().toLowerCase() == target &&
+            file.url.trim().isNotEmpty) {
+          return file.url.trim();
         }
       }
       return '';
@@ -178,25 +235,27 @@ class LoanModel {
         parseString(customer['district']),
         parseString(customer['province']),
       ].where((e) => e.isNotEmpty).join(', '),
-      customerPhotoUrl: parseString(source['customer_photo_url'] ??
-                  source['customer_profile_url'] ??
-                  source['profile_photo_url'] ??
-                  source['photo_url'] ??
-                  customer['photo_url'] ??
-                  customer['profile_photo_url'] ??
-                  customer['photo'] ??
-                  customer['image_url'])
-              .trim()
-              .isNotEmpty
-          ? parseString(source['customer_photo_url'] ??
-              source['customer_profile_url'] ??
-              source['profile_photo_url'] ??
-              source['photo_url'] ??
-              customer['photo_url'] ??
-              customer['profile_photo_url'] ??
-              customer['photo'] ??
-              customer['image_url'])
-          : fileUrlFor('customer_photo'),
+      customerPhotoUrl: _firstNonEmpty([
+        fileUrlFor('customer_photo'),
+        fileUrlFor('profile_photo'),
+        parseString(source['customer_photo_url']),
+        parseString(source['customer_photo']),
+        parseString(source['customer_profile_url']),
+        parseString(source['profile_photo_url']),
+        parseString(source['photo_url']),
+        parseString(source['avatar_url']),
+        parseString(customerProfile['customer_photo_url']),
+        parseString(customerProfile['photo_url']),
+        parseString(customerProfile['avatar_url']),
+        parseString(customerProfile['photo']),
+        parseString(customer['photo_url']),
+        parseString(customer['profile_photo_url']),
+        parseString(customer['customer_photo_url']),
+        parseString(customer['customer_photo']),
+        parseString(customer['avatar_url']),
+        parseString(customer['photo']),
+        parseString(customer['image_url']),
+      ]),
       files: files,
       items: items.isNotEmpty || productName.isEmpty
           ? items
@@ -279,7 +338,26 @@ class LoanFileModel {
   final String mimeType;
   final String url;
 
-  bool get isImage => mimeType.startsWith('image/');
+  bool get isImage {
+    final lowerMime = mimeType.trim().toLowerCase();
+    if (lowerMime.startsWith('image/')) return true;
+    final lowerUrl = url.trim().toLowerCase();
+    if (lowerUrl.startsWith('data:image/')) return true;
+    final check =
+        '${lowerUrl.split('?').first} ${originalName.trim().toLowerCase()}';
+    return check.endsWith('.jpg') ||
+        check.endsWith('.jpeg') ||
+        check.endsWith('.png') ||
+        check.endsWith('.webp') ||
+        check.endsWith('.gif') ||
+        check.endsWith('.bmp') ||
+        check.endsWith('.heic') ||
+        check.contains('.jpg ') ||
+        check.contains('.jpeg ') ||
+        check.contains('.png ') ||
+        check.contains('.webp ') ||
+        check.contains('.gif ');
+  }
 
   factory LoanFileModel.fromJson(Map<String, dynamic> json) {
     return LoanFileModel(
@@ -308,6 +386,7 @@ class LoanItemModel {
     this.storage = '',
     this.qty = 1,
     this.lineTotal = 0,
+    this.photoUrl = '',
   });
 
   final String productName;
@@ -319,6 +398,7 @@ class LoanItemModel {
   final String storage;
   final int qty;
   final double lineTotal;
+  final String photoUrl;
 
   factory LoanItemModel.fromJson(Map<String, dynamic> json) {
     return LoanItemModel(
@@ -335,8 +415,31 @@ class LoanItemModel {
       color: parseString(json['color_snapshot'] ?? json['color']),
       storage: parseString(json['storage_snapshot'] ?? json['storage']),
       qty: parseInt(json['qty']) <= 0 ? 1 : parseInt(json['qty']),
+      photoUrl: _firstNonEmpty([
+        parseString(json['photo_url']),
+        parseString(json['image_url']),
+        parseString(json['product_image_url']),
+        parseString(json['product_photo_url']),
+        parseString(json['image']),
+      ]),
     );
   }
+}
+
+String _firstNonEmpty(List<String> candidates) {
+  for (final item in candidates) {
+    final trimmed = item.trim();
+    final lower = trimmed.toLowerCase();
+    if (trimmed.isEmpty ||
+        lower == 'null' ||
+        lower == 'none' ||
+        lower == 'undefined' ||
+        lower == 'n/a') {
+      continue;
+    }
+    return trimmed;
+  }
+  return '';
 }
 
 class PaymentScheduleModel {

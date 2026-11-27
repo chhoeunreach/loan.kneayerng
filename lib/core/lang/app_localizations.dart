@@ -27,6 +27,18 @@ class AppLocalizations {
     'password': 'Password',
     'login': 'Login',
     'logout': 'Logout',
+    'allBranches': 'All Branches',
+    'selectBranch': 'Select Branch',
+    'notifications': 'Notifications',
+    'markAllRead': 'Mark all read',
+    'payNow': 'Pay Now',
+    'uploadPaymentProof': 'Upload Payment Proof',
+    'paymentProofs': 'Payment Proofs',
+    'requestLocation': 'Request Location',
+    'liveLocation': 'Live Location',
+    'shareLocation': 'Share Location',
+    'stopSharing': 'Stop Sharing',
+    'chatBranch': 'Chat Shop',
   };
 
   static const _km = <String, String>{
@@ -39,6 +51,18 @@ class AppLocalizations {
     'password': 'ពាក្យសម្ងាត់',
     'login': 'ចូល',
     'logout': 'ចាកចេញ',
+    'allBranches': 'គ្រប់សាខា',
+    'selectBranch': 'ជ្រើសរើសសាខា',
+    'notifications': 'ការជូនដំណឹង',
+    'markAllRead': 'អានទាំងអស់',
+    'payNow': 'បង់ប្រាក់ឥឡូវ',
+    'uploadPaymentProof': 'ផ្ញើវិក្កយបត្របង់ប្រាក់',
+    'paymentProofs': 'ផ្ទៀងផ្ទាត់វិក្កយបត្រ',
+    'requestLocation': 'ស្នើសុំទីតាំង',
+    'liveLocation': 'ទីតាំងផ្ទាល់',
+    'shareLocation': 'ចែករំលែកទីតាំង',
+    'stopSharing': 'បញ្ឈប់ការចែករំលែក',
+    'chatBranch': 'ជជែកជាមួយហាង',
   };
 
   String t(String key) {

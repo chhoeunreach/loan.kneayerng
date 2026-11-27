@@ -15,6 +15,8 @@ class StoreChatThreadRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'business_id' => ['nullable', 'integer'],
+            'location_id' => ['nullable', 'integer'],
             'customer_id' => ['nullable', 'integer'],
             'loan_id' => ['nullable', 'integer'],
             'staff_id' => ['nullable', 'integer'],

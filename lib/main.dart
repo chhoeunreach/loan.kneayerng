@@ -4,11 +4,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'app.dart';
+import 'core/cache/loan_photo_cache.dart';
 import 'core/config/app_config.dart';
 import 'core/constants/storage_keys.dart';
 import 'core/network/auth_event_bus.dart';
 import 'core/network/auth_interceptor.dart';
 import 'core/network/dio_client.dart';
+import 'core/network/realtime_socket_service.dart';
 import 'core/routing/app_router.dart';
 import 'core/storage/secure_storage_service.dart';
 import 'features/auth/data/auth_repository.dart';
@@ -17,10 +19,14 @@ import 'features/customer/data/repositories/customer_repository.dart';
 import 'features/customer/data/repositories/loan_repository.dart';
 import 'features/customer/data/repositories/payment_repository.dart';
 import 'features/chat/data/chat_repository.dart';
+import 'features/location/data/location_request_repository.dart';
+import 'features/notifications/data/notification_repository.dart';
 import 'features/staff/data/staff_loan_repository.dart';
 import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/customer_providers.dart';
+import 'providers/location_request_provider.dart';
+import 'providers/notification_provider.dart';
 import 'providers/server_provider.dart';
 import 'providers/staff_providers.dart';
 import 'repositories/staff_repository.dart';
@@ -28,6 +34,7 @@ import 'repositories/staff_repository.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
+  await LoanPhotoCache.init();
 
   runApp(const _Bootstrap());
 }
@@ -42,6 +49,10 @@ class _Bootstrap extends StatelessWidget {
         Provider<AppConfig>(create: (_) => AppConfig.fromEnvironment()),
         Provider<SecureStorageService>(create: (_) => SecureStorageService()),
         Provider<AuthEventBus>(create: (_) => AuthEventBus()),
+        Provider<RealtimeSocketService>(
+          create: (_) => RealtimeSocketService(),
+          dispose: (_, socket) => socket.dispose(),
+        ),
         ChangeNotifierProvider<ServerProvider>(
           create: (context) => ServerProvider(
             config: context.read<AppConfig>(),
@@ -90,6 +101,12 @@ class _Bootstrap extends StatelessWidget {
         ),
         ProxyProvider<DioClient, ChatRepository>(
           update: (_, dio, __) => ChatRepository(dio),
+        ),
+        ProxyProvider<DioClient, NotificationRepository>(
+          update: (_, dio, __) => NotificationRepository(dio),
+        ),
+        ProxyProvider<DioClient, LocationRequestRepository>(
+          update: (_, dio, __) => LocationRequestRepository(dio),
         ),
         ChangeNotifierProxyProvider2<AuthRepository, SecureStorageService,
             AuthProvider>(
@@ -153,9 +170,33 @@ class _Bootstrap extends StatelessWidget {
                 ..refresh(),
           update: (_, repo, prev) => prev ?? StaffLateCustomersProvider(repo),
         ),
-        ChangeNotifierProxyProvider<ChatRepository, ChatProvider>(
+        ChangeNotifierProxyProvider3<ChatRepository, RealtimeSocketService,
+            AuthProvider, ChatProvider>(
           create: (context) => ChatProvider(context.read<ChatRepository>()),
-          update: (_, repo, prev) => prev ?? ChatProvider(repo),
+          update: (context, repo, socket, auth, prev) {
+            final provider = prev ?? ChatProvider(repo);
+            final session = auth.session;
+            if (session != null) {
+              provider.attachRealtimeSocket(
+                socket,
+                baseUrl: context.read<ServerProvider>().baseUrl,
+                token: session.token,
+              );
+            }
+            return provider;
+          },
+        ),
+        ChangeNotifierProxyProvider<NotificationRepository,
+            NotificationProvider>(
+          create: (context) =>
+              NotificationProvider(context.read<NotificationRepository>()),
+          update: (_, repo, prev) => prev ?? NotificationProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<LocationRequestRepository,
+            LocationRequestProvider>(
+          create: (context) => LocationRequestProvider(
+              context.read<LocationRequestRepository>()),
+          update: (_, repo, prev) => prev ?? LocationRequestProvider(repo),
         ),
         ProxyProvider<AuthProvider, GoRouter>(
           update: (_, auth, __) => createRouter(auth),

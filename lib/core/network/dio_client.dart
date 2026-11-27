@@ -30,24 +30,28 @@ class DioClient {
   final AppConfig _config;
 
   String resolvePublicUrl(String url) {
-    final value = url.trim();
+    var value = url.trim().replaceAll('\\', '/');
     if (value.isEmpty) return '';
 
+    if (value.startsWith('data:') || value.startsWith('blob:')) {
+      return value;
+    }
+
     final parsed = Uri.tryParse(value);
-    if (parsed != null &&
-        (parsed.hasScheme ||
-            value.startsWith('data:') ||
-            value.startsWith('blob:'))) {
-      if (parsed.hasScheme &&
-          (parsed.host == 'localhost' ||
-              parsed.host == '127.0.0.1' ||
-              parsed.host == '0.0.0.0')) {
+    if (parsed != null && parsed.hasScheme) {
+      final host = parsed.host.toLowerCase();
+      if (host == 'localhost' ||
+          host == '127.0.0.1' ||
+          host == '0.0.0.0' ||
+          host == 'pos.kneayerng.com') {
         final publicBase = _config.baseUrl.endsWith('/')
             ? Uri.parse(_config.baseUrl)
             : Uri.parse('${_config.baseUrl}/');
+        final path = parsed.path.startsWith('/')
+            ? parsed.path.substring(1)
+            : parsed.path;
         return publicBase
-            .resolve(
-                '${parsed.path}${parsed.hasQuery ? '?${parsed.query}' : ''}')
+            .resolve('$path${parsed.hasQuery ? '?${parsed.query}' : ''}')
             .toString();
       }
       return value;
@@ -56,7 +60,8 @@ class DioClient {
     final publicBase = _config.baseUrl.endsWith('/')
         ? Uri.parse(_config.baseUrl)
         : Uri.parse('${_config.baseUrl}/');
-    return publicBase.resolve(value).toString();
+    final cleanRelative = value.startsWith('/') ? value.substring(1) : value;
+    return publicBase.resolve(cleanRelative).toString();
   }
 
   Future<Response<dynamic>> download(

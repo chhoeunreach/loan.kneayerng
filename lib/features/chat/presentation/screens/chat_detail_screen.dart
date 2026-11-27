@@ -13,8 +13,11 @@ import 'package:provider/provider.dart';
 
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/chat_provider.dart';
+import '../../../../core/network/api_error_helper.dart';
 import '../../../../core/routing/app_router.dart';
+import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../shared/widgets/state_widgets.dart';
+import '../../../location/data/location_request_repository.dart';
 import '../../../staff/presentation/screens/staff_loans_screen.dart'
     show openCollectionPaymentForLoan;
 import '../../domain/models/chat_channel.dart';
@@ -200,12 +203,53 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   if (staffId != null) {
                     await provider.assignStaff(widget.threadId, staffId);
                   }
+                } else if (v == 'request_location' &&
+                    thread?.customerId != null) {
+                  try {
+                    final req = await context
+                        .read<LocationRequestRepository>()
+                        .createStaffRequest(
+                          customerId: thread!.customerId!,
+                          locationId: thread.locationId ??
+                              auth.activeLocationId,
+                          loanId: thread.loanId,
+                          threadId: thread.id,
+                          mode: 'live',
+                          durationMinutes: 15,
+                          reason: 'Requested from chat',
+                        );
+                    if (!context.mounted) return;
+                    AppSnackBar.showSuccess(
+                        context, 'Location request sent');
+                    context.push(
+                      AppRoutes.staffGps,
+                      extra: {
+                        'requestId': req.id,
+                        'customerName': title,
+                      },
+                    );
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    AppSnackBar.showError(context, extractApiMessage(e));
+                  }
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'assign', child: Text('Assign staff')),
-                PopupMenuItem(value: 'close', child: Text('Close thread')),
-                PopupMenuItem(value: 'reopen', child: Text('Reopen thread')),
+              itemBuilder: (_) => [
+                if (auth.hasPermission('loan.location.request') &&
+                    thread?.customerId != null)
+                  const PopupMenuItem(
+                    value: 'request_location',
+                    child: Text('Request Live Location'),
+                  ),
+                if (auth.hasPermission('loan.chat.assign'))
+                  const PopupMenuItem(
+                      value: 'assign', child: Text('Assign staff')),
+                if (auth.hasPermission('loan.chat.close')) ...[
+                  const PopupMenuItem(
+                      value: 'close', child: Text('Close thread')),
+                  const PopupMenuItem(
+                      value: 'reopen', child: Text('Reopen thread')),
+                ],
               ],
             ),
         ],

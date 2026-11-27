@@ -3,6 +3,10 @@ class StorageKeys {
   static const userType = 'auth_user_type';
   static const userProfile = 'auth_user_profile_json';
   static const permissions = 'auth_permissions_json';
+  static const roles = 'auth_roles_json';
+  static const locations = 'auth_locations_json';
+  static const businessId = 'auth_business_id';
+  static const selectedLocationId = 'auth_selected_location_id';
   static const customBaseUrl = 'settings_custom_base_url';
 }
 

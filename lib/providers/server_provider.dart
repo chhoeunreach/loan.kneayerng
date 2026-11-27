@@ -27,7 +27,13 @@ class ServerProvider extends ChangeNotifier {
   Future<void> init() async {
     final saved = await _storage.read(key: StorageKeys.customBaseUrl);
     if (saved != null && saved.isNotEmpty) {
-      _customBaseUrl = saved;
+      final parsed = Uri.tryParse(saved);
+      if (parsed != null && parsed.host == 'pos.kneayerng.com') {
+        _customBaseUrl = null;
+        await _storage.delete(key: StorageKeys.customBaseUrl);
+      } else {
+        _customBaseUrl = saved;
+      }
     }
     _initialized = true;
     notifyListeners();

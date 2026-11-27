@@ -16,7 +16,7 @@ class AppConfig {
   static AppConfig fromEnvironment() {
     const baseUrl = String.fromEnvironment(
       'BASE_URL',
-      defaultValue: 'https://pos.kneayerng.com',
+      defaultValue: 'https://pos.kytech.info',
     );
     const appVersion =
         String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');

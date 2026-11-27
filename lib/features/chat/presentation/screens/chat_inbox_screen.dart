@@ -861,9 +861,13 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   }
 
   Future<void> _loadThreads({ChatChannel? channel}) {
+    final locationId = widget.isCustomer
+        ? null
+        : context.read<AuthProvider>().activeLocationId;
     return context.read<ChatProvider>().loadThreads(
           isCustomer: widget.isCustomer,
           channel: channel ?? _channel,
+          locationId: locationId,
         );
   }
 

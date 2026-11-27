@@ -19,7 +19,9 @@ import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/utils/parsers.dart';
 import '../../../../core/utils/string_safety.dart';
 import '../../../../core/widgets/app_snackbar.dart';
+import '../../../../core/widgets/auth_network_image.dart';
 import '../../../../features/customer/domain/models/loan_model.dart';
+import '../../../../providers/auth_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../data/staff_loan_repository.dart';
 
@@ -86,6 +88,7 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
   static const _collectionDueFilter = 'collection_due';
 
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _status = 'All';
   bool _loading = true;
   String? _error;
@@ -101,6 +104,7 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -112,10 +116,12 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
       _error = null;
     });
     try {
+      final locationId = context.read<AuthProvider>().activeLocationId;
       final loans = await context.read<StaffLoanRepository>().getLoans(
             search: _searchController.text,
             status: _status == _collectionDueFilter ? 'All' : _status,
             collectionDue: _status == _collectionDueFilter,
+            locationId: locationId,
           );
       if (!mounted) return;
       final visibleLoans = _status == _collectionDueFilter
@@ -136,21 +142,22 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
     int generation,
   ) async {
     final repository = context.read<StaffLoanRepository>();
-    for (final loan in loans) {
+    final missing = loans
+        .where((loan) => loan.customerPhotoUrl.trim().isEmpty)
+        .toList();
+    const chunkSize = 8;
+    for (var i = 0; i < missing.length; i += chunkSize) {
       if (!mounted || generation != _loadGeneration) return;
-      if (loan.customerPhotoUrl.isNotEmpty) continue;
-      try {
-        final detail = await repository.getLoanDetail(loan.id);
-        if (!mounted || generation != _loadGeneration) return;
-        if (detail.customerPhotoUrl.isEmpty) continue;
-        setState(() {
-          _loans = _loans
-              .map((item) => item.id == detail.id ? detail : item)
-              .toList();
-        });
-      } catch (_) {
-        // Keep the initials avatar if a detail request fails.
-      }
+      final batch = missing.skip(i).take(chunkSize).toList();
+      final updatedById =
+          await repository.fetchMissingPhotosBatch(batch, concurrency: chunkSize);
+      if (!mounted || generation != _loadGeneration) return;
+      if (updatedById.isEmpty) continue;
+      setState(() {
+        _loans = _loans
+            .map((item) => updatedById[item.id] ?? item)
+            .toList();
+      });
     }
   }
 
@@ -421,16 +428,19 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFFD8ECFF),
-        foregroundColor: Colors.black,
-        onPressed: () async {
-          final created = await context.push<bool>(AppRoutes.staffLoanCreate);
-          if (created == true) _load();
-        },
-        icon: const Icon(Icons.add),
-        label: const Text('Create'),
-      ),
+      floatingActionButton: context.watch<AuthProvider>().hasPermission('loan.create')
+          ? FloatingActionButton.extended(
+              backgroundColor: const Color(0xFFD8ECFF),
+              foregroundColor: Colors.black,
+              onPressed: () async {
+                final created =
+                    await context.push<bool>(AppRoutes.staffLoanCreate);
+                if (created == true) _load();
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Create'),
+            )
+          : null,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.96),
@@ -481,6 +491,17 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
               decoration: InputDecoration(
                 hintText: 'Search loan, customer, phone...',
                 prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear',
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {});
+                          _load();
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
                 filled: true,
                 fillColor: const Color(0xFFE9EDF3),
                 contentPadding:
@@ -499,6 +520,12 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
                 ),
               ),
               textInputAction: TextInputAction.search,
+              onChanged: (_) {
+                setState(() {});
+                _searchDebounce?.cancel();
+                _searchDebounce =
+                    Timer(const Duration(milliseconds: 400), _load);
+              },
               onSubmitted: (_) => _load(),
             ),
           ),
@@ -532,9 +559,40 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
                   selected: _status == 'late',
                   onSelected: _changeStatus,
                 ),
+                _StatusFilterChip(
+                  label: 'Paid / Closed',
+                  value: 'closed',
+                  selected: _status == 'closed',
+                  onSelected: _changeStatus,
+                ),
               ],
             ),
           ),
+          if (!_loading && _error == null && _loans.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${_loans.length} ${_loans.length == 1 ? 'loan' : 'loans'}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF475467),
+                    ),
+                  ),
+                  Text(
+                    'Total Balance: ${AppFormatters.formatMoney(_loans.fold<double>(0, (sum, l) => sum + (l.payoffAmount > 0 ? l.payoffAmount : l.balanceAmount)), _loans.first.currency)}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF13751E),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: Builder(
               builder: (_) {
@@ -748,58 +806,65 @@ class _StaffLoanTile extends StatelessWidget {
                                   onDelete();
                               }
                             },
-                            itemBuilder: (context) => const [
-                              PopupMenuItem(
-                                value: _LoanAction.view,
-                                child: _LoanActionItem(
-                                  icon: Icons.visibility_outlined,
-                                  label: 'View',
+                            itemBuilder: (context) {
+                              final auth = context.read<AuthProvider>();
+                              return [
+                                const PopupMenuItem(
+                                  value: _LoanAction.view,
+                                  child: _LoanActionItem(
+                                    icon: Icons.visibility_outlined,
+                                    label: 'View',
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.edit,
-                                child: _LoanActionItem(
-                                  icon: Icons.edit_outlined,
-                                  label: 'Edit',
+                                if (auth.hasPermission('loan.edit'))
+                                  const PopupMenuItem(
+                                    value: _LoanAction.edit,
+                                    child: _LoanActionItem(
+                                      icon: Icons.edit_outlined,
+                                      label: 'Edit',
+                                    ),
+                                  ),
+                                if (auth.hasPermission('loan.payment.receive'))
+                                  const PopupMenuItem(
+                                    value: _LoanAction.pay,
+                                    child: _LoanActionItem(
+                                      icon: Icons.add_card_outlined,
+                                      label: 'Add Pay',
+                                    ),
+                                  ),
+                                const PopupMenuItem(
+                                  value: _LoanAction.print,
+                                  child: _LoanActionItem(
+                                    icon: Icons.print_outlined,
+                                    label: 'Print Loan',
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.pay,
-                                child: _LoanActionItem(
-                                  icon: Icons.add_card_outlined,
-                                  label: 'Add Pay',
+                                const PopupMenuItem(
+                                  value: _LoanAction.telegramConnect,
+                                  child: _LoanActionItem(
+                                    icon: Icons.telegram,
+                                    label: 'Connect Telegram',
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.print,
-                                child: _LoanActionItem(
-                                  icon: Icons.print_outlined,
-                                  label: 'Print Loan',
+                                const PopupMenuItem(
+                                  value: _LoanAction.telegramMessage,
+                                  child: _LoanActionItem(
+                                    icon: Icons.open_in_new,
+                                    label: 'Open Telegram Chat',
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.telegramConnect,
-                                child: _LoanActionItem(
-                                  icon: Icons.telegram,
-                                  label: 'Connect Telegram',
-                                ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.telegramMessage,
-                                child: _LoanActionItem(
-                                  icon: Icons.open_in_new,
-                                  label: 'Open Telegram Chat',
-                                ),
-                              ),
-                              PopupMenuItem(
-                                value: _LoanAction.delete,
-                                child: _LoanActionItem(
-                                  icon: Icons.delete_outline,
-                                  label: 'Delete',
-                                  color: Colors.red,
-                                ),
-                              ),
-                            ],
+                                if ((auth.session?.isOwnerOrAdmin ?? false) ||
+                                    auth.hasPermission('loan.edit'))
+                                  const PopupMenuItem(
+                                    value: _LoanAction.delete,
+                                    child: _LoanActionItem(
+                                      icon: Icons.delete_outline,
+                                      label: 'Delete',
+                                      color: Colors.red,
+                                    ),
+                                  ),
+                              ];
+                            },
                           ),
                   ),
                 ],
@@ -1114,15 +1179,16 @@ class _CustomerAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: Theme.of(context).colorScheme.primaryContainer,
       ),
-      child: photoUrl.trim().isNotEmpty
-          ? Image.network(
-              photoUrl.trim(),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _CustomerInitial(
-                initial: initial,
-              ),
-            )
-          : _CustomerInitial(initial: initial),
+      child: AuthNetworkImage(
+        url: photoUrl,
+        width: 46,
+        height: 46,
+        memCacheWidth: 140,
+        memCacheHeight: 140,
+        showSpinner: false,
+        fit: BoxFit.cover,
+        fallback: _CustomerInitial(initial: initial),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../../../core/cache/loan_photo_cache.dart';
 import '../../../core/network/api_response.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/utils/parsers.dart';
@@ -11,11 +12,13 @@ class StaffLoanRepository {
   StaffLoanRepository(this._client);
 
   final DioClient _client;
+  final Map<int, Future<LoanModel>> _inFlightDetails = {};
 
   Future<List<LoanModel>> getLoans({
     String? search,
     String? status,
     bool collectionDue = false,
+    int? locationId,
   }) async {
     final res = await _client.get<dynamic>(
       '/mobile/loans',
@@ -24,22 +27,86 @@ class StaffLoanRepository {
         if (status != null && status.trim().isNotEmpty && status != 'All')
           'status': status.trim(),
         if (collectionDue) 'collection_due': 1,
+        if (locationId != null && locationId > 0) 'location_id': locationId,
       },
     );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to load loans' : api.message;
     }
-    return parseList(api.data, (e) => LoanModel.fromJson(_normalizeLoanMap(e)));
+    final loans =
+        parseList(api.data, (e) => LoanModel.fromJson(_normalizeLoanMap(e)));
+    return loans.map(_hydrateAndCachePhoto).toList();
   }
 
-  Future<LoanModel> getLoanDetail(int id) async {
+  Future<LoanModel> getLoanDetail(int id) {
+    final existing = _inFlightDetails[id];
+    if (existing != null) return existing;
+
+    final future = _fetchLoanDetail(id).whenComplete(() {
+      _inFlightDetails.remove(id);
+    });
+    _inFlightDetails[id] = future;
+    return future;
+  }
+
+  Future<LoanModel> _fetchLoanDetail(int id) async {
     final res = await _client.get<dynamic>('/mobile/loans/$id');
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to load loan detail' : api.message;
     }
-    return LoanModel.fromJson(_normalizeLoanMap(api.data));
+    final loan = LoanModel.fromJson(_normalizeLoanMap(api.data));
+    return _hydrateAndCachePhoto(loan);
+  }
+
+  LoanModel _hydrateAndCachePhoto(LoanModel loan) {
+    final current = loan.customerPhotoUrl.trim();
+    if (current.isNotEmpty) {
+      LoanPhotoCache.store(
+        loanId: loan.id,
+        customerId: loan.customerId,
+        url: current,
+      );
+      return loan;
+    }
+    final cached = LoanPhotoCache.lookup(
+      loanId: loan.id,
+      customerId: loan.customerId,
+    );
+    if (cached != null && cached.isNotEmpty) {
+      return loan.copyWith(customerPhotoUrl: _client.resolvePublicUrl(cached));
+    }
+    return loan;
+  }
+
+  /// Resolves missing profile photos concurrently in chunks with deduplication.
+  Future<Map<int, LoanModel>> fetchMissingPhotosBatch(
+    List<LoanModel> loans, {
+    int concurrency = 8,
+  }) async {
+    final missing = loans
+        .where((loan) => loan.customerPhotoUrl.trim().isEmpty)
+        .toList();
+    if (missing.isEmpty) return const {};
+
+    final resolved = <int, LoanModel>{};
+    for (var i = 0; i < missing.length; i += concurrency) {
+      final batch = missing.skip(i).take(concurrency).toList();
+      final details = await Future.wait(batch.map((loan) async {
+        try {
+          return await getLoanDetail(loan.id);
+        } catch (_) {
+          return null;
+        }
+      }));
+      for (final d in details) {
+        if (d != null && d.customerPhotoUrl.trim().isNotEmpty) {
+          resolved[d.id] = d;
+        }
+      }
+    }
+    return resolved;
   }
 
   Future<Uint8List> downloadLoanPrintPdf(int id) async {
@@ -279,24 +346,66 @@ class StaffLoanRepository {
 
     _normalizeUrlKeys(map, [
       'customer_photo_url',
+      'customer_photo',
       'customer_profile_url',
       'profile_photo_url',
       'photo_url',
+      'avatar_url',
+      'product_photo_url',
+      'image_url',
     ]);
+
+    final customerProfile = parseMap(map['customer_profile']);
+    if (customerProfile.isNotEmpty) {
+      final profileMap = Map<String, dynamic>.from(customerProfile);
+      _normalizeUrlKeys(profileMap, [
+        'photo_url',
+        'profile_photo_url',
+        'customer_photo_url',
+        'customer_photo',
+        'avatar_url',
+        'photo',
+        'image_url',
+      ]);
+      map['customer_profile'] = profileMap;
+    }
 
     final customer = parseMap(map['customer']);
     if (customer.isNotEmpty) {
       final customerMap = Map<String, dynamic>.from(customer);
-      _normalizeUrlKeys(customerMap,
-          ['photo_url', 'profile_photo_url', 'photo', 'image_url']);
+      _normalizeUrlKeys(customerMap, [
+        'photo_url',
+        'profile_photo_url',
+        'customer_photo_url',
+        'customer_photo',
+        'avatar_url',
+        'photo',
+        'image_url',
+      ]);
       map['customer'] = customerMap;
+    }
+
+    final items =
+        parseList(map['items'], (e) => Map<String, dynamic>.from(parseMap(e)));
+    if (items.isNotEmpty) {
+      map['items'] = items.map((item) {
+        _normalizeUrlKeys(item, [
+          'photo_url',
+          'image_url',
+          'product_image_url',
+          'product_photo_url',
+          'image',
+        ]);
+        return item;
+      }).toList();
     }
 
     final files =
         parseList(map['files'], (e) => Map<String, dynamic>.from(parseMap(e)));
     if (files.isNotEmpty) {
       map['files'] = files.map((file) {
-        _normalizeUrlKeys(file, ['url', 'full_url', 'file_url', 'path_url']);
+        _normalizeUrlKeys(
+            file, ['url', 'full_url', 'file_url', 'path_url', 'path']);
         return file;
       }).toList();
     }

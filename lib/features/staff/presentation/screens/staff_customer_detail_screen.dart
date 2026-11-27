@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/network/api_error_helper.dart';
+import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/utils/string_safety.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../models/customer_model.dart';
+import '../../../../providers/auth_provider.dart';
 import '../../../../repositories/staff_repository.dart';
 import '../../../../shared/widgets/state_widgets.dart';
+import '../../../location/data/location_request_repository.dart';
 
 class StaffCustomerDetailScreen extends StatefulWidget {
   const StaffCustomerDetailScreen({super.key, required this.customerId});
@@ -72,6 +76,93 @@ class _StaffCustomerDetailScreenState extends State<StaffCustomerDetailScreen> {
     }
   }
 
+  Future<void> _requestLiveLocation(CustomerModel customer) async {
+    String mode = 'live';
+    int duration = 15;
+    final reasonController = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Request Customer Location'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: mode,
+                decoration: const InputDecoration(
+                  labelText: 'Tracking Mode',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'live', child: Text('Live Tracking')),
+                  DropdownMenuItem(value: 'once', child: Text('Current Pin Once')),
+                ],
+                onChanged: (v) => setDialogState(() => mode = v ?? 'live'),
+              ),
+              if (mode == 'live') ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: duration,
+                  decoration: const InputDecoration(
+                    labelText: 'Duration',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 15, child: Text('15 minutes')),
+                    DropdownMenuItem(value: 30, child: Text('30 minutes')),
+                    DropdownMenuItem(value: 60, child: Text('60 minutes')),
+                  ],
+                  onChanged: (v) => setDialogState(() => duration = v ?? 15),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonController,
+                decoration: const InputDecoration(
+                  labelText: 'Reason (shown to customer)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Send Request'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    try {
+      final locationId = context.read<AuthProvider>().activeLocationId;
+      final req =
+          await context.read<LocationRequestRepository>().createStaffRequest(
+                customerId: customer.id,
+                locationId: locationId,
+                mode: mode,
+                durationMinutes: duration,
+                reason: reasonController.text,
+              );
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Location request sent to customer');
+      context.push(
+        AppRoutes.staffGps,
+        extra: {'requestId': req.id, 'customerName': customer.name},
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -110,6 +201,19 @@ class _StaffCustomerDetailScreenState extends State<StaffCustomerDetailScreen> {
                   onVerify: () => _verifyCustomer(customer),
                   onEdit: () => _editCustomer(customer),
                 ),
+                if (context
+                    .watch<AuthProvider>()
+                    .hasPermission('loan.location.request')) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _requestLiveLocation(customer),
+                      icon: const Icon(Icons.my_location, color: Colors.red),
+                      label: const Text('Request Live Location'),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 _InfoCard(
                   title: 'Customer Information',

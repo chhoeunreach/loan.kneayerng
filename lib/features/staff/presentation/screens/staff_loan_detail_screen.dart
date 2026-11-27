@@ -1,11 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/network/api_error_helper.dart';
+import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/app_formatters.dart';
+import '../../../../core/widgets/app_snackbar.dart';
+import '../../../../core/widgets/auth_network_image.dart';
+import '../../../../features/chat/domain/models/chat_channel.dart';
 import '../../../../features/customer/domain/models/loan_model.dart';
+import '../../../../features/location/data/location_request_repository.dart';
+import '../../../../providers/auth_provider.dart';
+import '../../../../providers/chat_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../data/staff_loan_repository.dart';
+import 'staff_loans_screen.dart' show openCollectionPaymentForLoan;
 
 class StaffLoanDetailScreen extends StatefulWidget {
   const StaffLoanDetailScreen({super.key, required this.loanId});
@@ -46,10 +56,95 @@ class _StaffLoanDetailScreenState extends State<StaffLoanDetailScreen> {
     }
   }
 
+  Future<void> _callCustomer(String phone) async {
+    final digits = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (digits.isEmpty) return;
+    final ok = await launchUrl(
+      Uri(scheme: 'tel', path: digits),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && mounted) {
+      AppSnackBar.showError(context, 'Unable to open phone dialer');
+    }
+  }
+
+  Future<void> _openLiveChat(LoanModel loan) async {
+    if (loan.customerId <= 0) {
+      AppSnackBar.showError(context, 'Customer ID is missing');
+      return;
+    }
+    try {
+      final chatProvider = context.read<ChatProvider>();
+      final threadId = await chatProvider.createStaffChat(
+        customerId: loan.customerId,
+        loanId: loan.id,
+        subject: loan.loanNumber.isEmpty ? 'Loan #${loan.id}' : loan.loanNumber,
+      );
+      if (!mounted) return;
+      if (threadId == null || threadId <= 0) {
+        AppSnackBar.showError(
+            context, chatProvider.error ?? 'Failed to open chat');
+        return;
+      }
+      context.push(
+        AppRoutes.staffChatDetail.replaceAll(':id', threadId.toString()),
+        extra: ChatChannel.live,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  Future<void> _requestLocation(LoanModel loan) async {
+    if (loan.customerId <= 0) {
+      AppSnackBar.showError(context, 'Customer ID is missing');
+      return;
+    }
+    try {
+      final locationId = loan.businessLocationId > 0
+          ? loan.businessLocationId
+          : context.read<AuthProvider>().activeLocationId;
+      final req =
+          await context.read<LocationRequestRepository>().createStaffRequest(
+                customerId: loan.customerId,
+                locationId: locationId,
+                loanId: loan.id,
+                mode: 'live',
+                durationMinutes: 15,
+                reason: 'Loan ${loan.loanNumber} verification',
+              );
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Location request sent to customer');
+      context.push(
+        AppRoutes.staffGps,
+        extra: {
+          'requestId': req.id,
+          'customerName': loan.customerName,
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Loan Detail')),
+      appBar: AppBar(
+        title: const Text('Loan Detail'),
+        actions: [
+          if (_loan != null)
+            IconButton(
+              tooltip: 'Print PDF',
+              onPressed: () =>
+                  context.push(AppRoutes.staffLoanPrint, extra: _loan!),
+              icon: const Icon(Icons.print_outlined),
+            ),
+        ],
+      ),
       body: Builder(
         builder: (_) {
           if (_loading) {
@@ -67,11 +162,29 @@ class _StaffLoanDetailScreenState extends State<StaffLoanDetailScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                _LoanQuickActions(
+                  loan: loan,
+                  canReceivePayment: auth.hasPermission('loan.payment.receive'),
+                  canChat: auth.hasPermission('loan.chat.reply'),
+                  canRequestLocation:
+                      auth.hasPermission('loan.location.request'),
+                  onPay: () async {
+                    final paid =
+                        await openCollectionPaymentForLoan(context, loan.id);
+                    if (paid && mounted) _load();
+                  },
+                  onCall: () => _callCustomer(loan.customerPhone),
+                  onChat: () => _openLiveChat(loan),
+                  onRequestLocation: () => _requestLocation(loan),
+                ),
+                const SizedBox(height: 12),
                 _InfoCard(
                   title: loan.loanNumber,
                   rows: {
                     'Status': loan.status,
                     'Date': AppFormatters.formatDate(loan.loanDate),
+                    if (loan.nextDueDate.isNotEmpty)
+                      'Next Due': AppFormatters.formatDate(loan.nextDueDate),
                     'Principal': AppFormatters.formatMoney(
                         loan.principalAmount, loan.currency),
                     'Total': AppFormatters.formatMoney(
@@ -80,6 +193,9 @@ class _StaffLoanDetailScreenState extends State<StaffLoanDetailScreen> {
                         loan.paidAmount, loan.currency),
                     'Balance': AppFormatters.formatMoney(
                         loan.balanceAmount, loan.currency),
+                    if (loan.overdueAmount > 0)
+                      'Overdue': AppFormatters.formatMoney(
+                          loan.overdueAmount, loan.currency),
                   },
                 ),
                 const SizedBox(height: 12),
@@ -92,6 +208,20 @@ class _StaffLoanDetailScreenState extends State<StaffLoanDetailScreen> {
                   empty: 'No product items',
                   children: loan.items
                       .map((item) => ListTile(
+                            leading: item.photoUrl.isEmpty
+                                ? null
+                                : ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: SizedBox(
+                                      width: 48,
+                                      height: 48,
+                                      child: AuthNetworkImage(
+                                        url: item.photoUrl,
+                                        fallback: const Icon(
+                                            Icons.inventory_2_outlined),
+                                      ),
+                                    ),
+                                  ),
                             title: Text(item.productName),
                             subtitle: Text([item.imei, item.serialNumber]
                                 .where((e) => e.isNotEmpty)
@@ -138,7 +268,18 @@ class _CustomerCard extends StatelessWidget {
       return null;
     }
 
-    final profile = fileByCategory('customer_photo');
+    final profileFile = fileByCategory('customer_photo');
+    final profile = (profileFile != null && profileFile.url.isNotEmpty)
+        ? profileFile
+        : (loan.customerPhotoUrl.trim().isNotEmpty
+            ? LoanFileModel(
+                id: 0,
+                category: 'customer_photo',
+                originalName: loan.customerName,
+                mimeType: 'image/jpeg',
+                url: loan.customerPhotoUrl.trim(),
+              )
+            : null);
     final idCard = fileByCategory('id_front');
 
     return Card(
@@ -250,7 +391,21 @@ class _ImagePreview extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.network(file!.url, fit: BoxFit.cover),
+                      AuthNetworkImage(
+                        url: file!.url,
+                        memCacheWidth: 480,
+                        fit: BoxFit.cover,
+                        fallback: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(fallbackIcon, color: Colors.grey.shade500),
+                            const SizedBox(height: 6),
+                            Text(label,
+                                style: TextStyle(
+                                    color: Colors.grey.shade600, fontSize: 12)),
+                          ],
+                        ),
+                      ),
                       Positioned(
                         right: 6,
                         bottom: 6,
@@ -308,7 +463,15 @@ class _FileChip extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.network(file.url, fit: BoxFit.cover),
+                      AuthNetworkImage(
+                        url: file.url,
+                        memCacheWidth: 300,
+                        fit: BoxFit.cover,
+                        fallback: Container(
+                          color: const Color(0xFFF3F6FA),
+                          child: const Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
                       Positioned(
                         right: 5,
                         bottom: 5,
@@ -386,16 +549,10 @@ void _showFullPhoto(BuildContext context, LoanFileModel file) {
                 minScale: 0.5,
                 maxScale: 4,
                 child: Center(
-                  child: Image.network(
-                    file.url,
+                  child: AuthNetworkImage(
+                    url: file.url,
                     fit: BoxFit.contain,
-                    loadingBuilder: (context, child, progress) {
-                      if (progress == null) return child;
-                      return const CircularProgressIndicator(
-                        color: Colors.white,
-                      );
-                    },
-                    errorBuilder: (_, __, ___) => const Icon(
+                    fallback: const Icon(
                       Icons.broken_image_outlined,
                       color: Colors.white70,
                       size: 54,
@@ -533,6 +690,62 @@ class _SectionList extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LoanQuickActions extends StatelessWidget {
+  const _LoanQuickActions({
+    required this.loan,
+    required this.canReceivePayment,
+    required this.canChat,
+    required this.canRequestLocation,
+    required this.onPay,
+    required this.onCall,
+    required this.onChat,
+    required this.onRequestLocation,
+  });
+
+  final LoanModel loan;
+  final bool canReceivePayment;
+  final bool canChat;
+  final bool canRequestLocation;
+  final VoidCallback onPay;
+  final VoidCallback onCall;
+  final VoidCallback onChat;
+  final VoidCallback onRequestLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (canReceivePayment)
+          FilledButton.icon(
+            onPressed: onPay,
+            icon: const Icon(Icons.add_card_outlined, size: 18),
+            label: const Text('Add Pay'),
+          ),
+        if (loan.customerPhone.trim().isNotEmpty)
+          OutlinedButton.icon(
+            onPressed: onCall,
+            icon: const Icon(Icons.call_outlined, size: 18),
+            label: const Text('Call'),
+          ),
+        if (canChat)
+          OutlinedButton.icon(
+            onPressed: onChat,
+            icon: const Icon(Icons.chat_outlined, size: 18),
+            label: const Text('Chat'),
+          ),
+        if (canRequestLocation)
+          OutlinedButton.icon(
+            onPressed: onRequestLocation,
+            icon: const Icon(Icons.my_location, size: 18, color: Colors.red),
+            label: const Text('Location'),
+          ),
+      ],
     );
   }
 }

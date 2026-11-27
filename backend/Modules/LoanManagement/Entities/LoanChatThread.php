@@ -15,6 +15,8 @@ class LoanChatThread extends Model
 
     protected $fillable = [
         'thread_number',
+        'business_id',
+        'location_id',
         'customer_id',
         'staff_id',
         'loan_id',

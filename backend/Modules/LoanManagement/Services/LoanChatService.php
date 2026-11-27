@@ -13,6 +13,8 @@ class LoanChatService
 {
     public function __construct(
         protected FileUploadService $files,
+        protected BranchPermissionService $branchPerms,
+        protected LoanNotificationService $notifications,
     ) {
     }
 
@@ -32,15 +34,53 @@ class LoanChatService
             });
     }
 
-    public function listStaffThreads($staff)
+    public function listStaffThreads($staff, ?int $locationId = null, ?string $scope = null)
     {
-        $staffId = (int)($staff->id ?? 0);
+        if (!$this->branchPerms->isOwnerOrAdmin($staff)
+            && !$this->branchPerms->hasPermission($staff, 'loan.chat.view')
+            && !$this->branchPerms->hasPermission($staff, 'loan.chat.view_all')) {
+            abort(403, 'You do not have permission to view chats.');
+        }
 
-        return LoanChatThread::query()
-            ->withCount('messages')
-            ->where(function ($q) use ($staffId) {
+        $staffId = (int)($staff->id ?? 0);
+        $businessId = $this->branchPerms->getBusinessId($staff);
+        $requestedLocation = $this->branchPerms->resolveRequestedLocationId($staff, $locationId);
+        $canViewAllInBranch = $this->branchPerms->isOwnerOrAdmin($staff)
+            || $this->branchPerms->hasPermission($staff, 'loan.chat.view_all');
+
+        $query = LoanChatThread::query()->withCount('messages');
+
+        if ($businessId) {
+            $query->where(function ($q) use ($businessId) {
+                $q->whereNull('business_id')->orWhere('business_id', $businessId);
+            });
+        }
+
+        if ($requestedLocation !== null) {
+            $query->where('location_id', $requestedLocation);
+        } else {
+            $permitted = $this->branchPerms->getPermittedLocationIds($staff);
+            if (is_array($permitted)) {
+                if (empty($permitted)) {
+                    return collect();
+                }
+                $query->where(function ($q) use ($permitted) {
+                    $q->whereNull('location_id')->orWhereIn('location_id', $permitted);
+                });
+            }
+        }
+
+        if ($scope === 'mine') {
+            $query->where('staff_id', $staffId);
+        } elseif ($scope === 'unassigned') {
+            $query->whereNull('staff_id');
+        } elseif (!$canViewAllInBranch) {
+            $query->where(function ($q) use ($staffId) {
                 $q->whereNull('staff_id')->orWhere('staff_id', $staffId);
-            })
+            });
+        }
+
+        return $query
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
             ->get()
@@ -50,11 +90,24 @@ class LoanChatService
             });
     }
 
-    public function createThread(array $data, $creatorType, $creatorId): LoanChatThread
+    public function createThread(array $data, $creatorType, $creatorId, $actor = null): LoanChatThread
     {
-        return DB::connection('mysql_loan')->transaction(function () use ($data, $creatorType, $creatorId) {
+        return DB::connection('mysql_loan')->transaction(function () use ($data, $creatorType, $creatorId, $actor) {
+            $businessId = isset($data['business_id']) ? (int)$data['business_id'] : $this->branchPerms->getBusinessId($actor);
+            $locationId = isset($data['location_id']) ? (int)$data['location_id'] : null;
+
+            if ($creatorType === 'staff' && $actor && $locationId !== null) {
+                $locationId = $this->branchPerms->resolveRequestedLocationId($actor, $locationId);
+            }
+
+            if ($locationId === null && !empty($data['loan_id'])) {
+                $locationId = $this->resolveLoanLocationId((int)$data['loan_id']);
+            }
+
             $thread = LoanChatThread::create([
                 'thread_number' => null,
+                'business_id' => $businessId,
+                'location_id' => $locationId,
                 'customer_id' => $data['customer_id'] ?? null,
                 'staff_id' => $data['staff_id'] ?? null,
                 'loan_id' => $data['loan_id'] ?? null,
@@ -82,19 +135,16 @@ class LoanChatService
         });
     }
 
-    public function showThread($threadId, $viewerType, $viewerId): array
+    public function showThread($threadId, $viewerType, $viewerId, $viewerModel = null): array
     {
         $thread = LoanChatThread::query()->findOrFail($threadId);
 
-        // Basic access checks (best-effort; real perms should be handled by middleware/policies).
-        if ($viewerType === 'customer' && (int)$thread->customer_id !== (int)$viewerId) {
-            abort(403, 'Forbidden');
-        }
-        if (in_array($viewerType, ['staff', 'admin'], true) && $thread->staff_id !== null) {
-            // If thread is assigned, only assigned staff/admin can see unless admin.
-            if ($viewerType === 'staff' && (int)$thread->staff_id !== (int)$viewerId) {
+        if ($viewerType === 'customer') {
+            if ((int)$thread->customer_id !== (int)$viewerId) {
                 abort(403, 'Forbidden');
             }
+        } else {
+            $this->assertStaffCanAccessThread($viewerModel, $thread, 'loan.chat.view');
         }
 
         $messages = $thread->messages()
@@ -102,6 +152,35 @@ class LoanChatService
             ->get();
 
         return ['thread' => $thread, 'messages' => $messages];
+    }
+
+    public function assertStaffCanAccessThread($staff, LoanChatThread $thread, string $permission = 'loan.chat.view'): void
+    {
+        if (!$staff) {
+            abort(403, 'Forbidden');
+        }
+
+        if ($this->branchPerms->isOwnerOrAdmin($staff)) {
+            $businessId = $this->branchPerms->getBusinessId($staff);
+            if ($businessId && $thread->business_id && (int)$thread->business_id !== $businessId) {
+                abort(403, 'Forbidden');
+            }
+            return;
+        }
+
+        if (!$this->branchPerms->hasPermission($staff, $permission)
+            && !$this->branchPerms->hasPermission($staff, 'loan.chat.view_all')) {
+            abort(403, 'Forbidden');
+        }
+
+        if (!$this->branchPerms->canAccessLocation($staff, $thread->location_id)) {
+            abort(403, 'Branch access denied.');
+        }
+
+        $canViewAll = $this->branchPerms->hasPermission($staff, 'loan.chat.view_all');
+        if (!$canViewAll && $thread->staff_id !== null && (int)$thread->staff_id !== (int)($staff->id ?? 0)) {
+            abort(403, 'This chat is assigned to another staff member.');
+        }
     }
 
     public function sendTextMessage(LoanChatThread $thread, $senderType, $senderId, $message): LoanChatMessage
@@ -202,6 +281,18 @@ class LoanChatService
         $thread->staff_id = (int)$staffId;
         $thread->save();
         $this->ensureParticipant($thread, 'staff', (int)$staffId, null);
+
+        $this->notifications->notifyUser(
+            'staff',
+            (int)$staffId,
+            'chat',
+            'Chat Assigned to You',
+            "Thread {$thread->thread_number} was assigned to you.",
+            ['thread_id' => $thread->id],
+            $thread->business_id,
+            $thread->location_id
+        );
+
         return $thread;
     }
 
@@ -225,7 +316,11 @@ class LoanChatService
 
     public function updateLastMessage(LoanChatThread $thread, LoanChatMessage $message): void
     {
-        $thread->last_message = Str::limit((string)($message->message ?? ''), 200);
+        $preview = (string)($message->message ?? '');
+        if ($preview === '' && $message->message_type !== 'text') {
+            $preview = '[' . ucfirst((string)$message->message_type) . ']';
+        }
+        $thread->last_message = Str::limit($preview, 200);
         $thread->last_message_type = (string)($message->message_type ?? 'text');
         $thread->last_message_at = now();
         $thread->save();
@@ -256,6 +351,44 @@ class LoanChatService
         $this->ensureParticipant($thread, $senderType, (int)$msg->sender_id, null, ['last_read_at' => now()]);
         $this->updateLastMessage($thread, $msg);
         $this->increaseUnreadCount($thread, $senderType);
+
+        if ($senderType === 'customer' && $thread->staff_id) {
+            $this->notifications->notifyUser(
+                'staff',
+                (int)$thread->staff_id,
+                'chat',
+                'New Customer Message',
+                Str::limit((string)($msg->message ?: '[Attachment]'), 120),
+                ['thread_id' => $thread->id, 'customer_id' => $thread->customer_id],
+                $thread->business_id,
+                $thread->location_id
+            );
+        } elseif ($senderType !== 'customer' && $thread->customer_id) {
+            $this->notifications->notifyUser(
+                'customer',
+                (int)$thread->customer_id,
+                'chat',
+                'New Reply from Shop',
+                Str::limit((string)($msg->message ?: '[Attachment]'), 120),
+                ['thread_id' => $thread->id],
+                $thread->business_id,
+                $thread->location_id
+            );
+        }
+    }
+
+    protected function resolveLoanLocationId(int $loanId): ?int
+    {
+        try {
+            $loan = DB::connection('mysql_loan')->table('loans')->where('id', $loanId)->first();
+            if ($loan) {
+                $loc = $loan->business_location_id ?? $loan->location_id ?? null;
+                return $loc ? (int)$loc : null;
+            }
+        } catch (\Throwable $e) {
+            return null;
+        }
+        return null;
     }
 
     protected function ensureParticipant(
@@ -265,7 +398,9 @@ class LoanChatService
         ?string $nameSnapshot,
         array $extraUpdates = []
     ): void {
-        if ($id <= 0) return;
+        if ($id <= 0) {
+            return;
+        }
 
         LoanChatParticipant::query()->updateOrCreate(
             ['thread_id' => (int)$thread->id, 'participant_type' => $type, 'participant_id' => $id],

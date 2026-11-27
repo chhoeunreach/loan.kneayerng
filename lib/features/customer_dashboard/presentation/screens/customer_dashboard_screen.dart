@@ -10,10 +10,28 @@ import '../../../../core/widgets/app_card.dart';
 import '../../../../core/widgets/summary_card.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/customer_providers.dart';
+import '../../../../providers/location_request_provider.dart';
+import '../../../../providers/notification_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
+import '../../../location/presentation/widgets/customer_location_banner.dart';
 
-class CustomerDashboardScreen extends StatelessWidget {
+class CustomerDashboardScreen extends StatefulWidget {
   const CustomerDashboardScreen({super.key});
+
+  @override
+  State<CustomerDashboardScreen> createState() =>
+      _CustomerDashboardScreenState();
+}
+
+class _CustomerDashboardScreenState extends State<CustomerDashboardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<NotificationProvider>().refresh(isCustomer: true);
+      context.read<LocationRequestProvider>().refreshCustomerRequests();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -21,11 +39,45 @@ class CustomerDashboardScreen extends StatelessWidget {
     final auth = context.watch<AuthProvider>();
     final dashboard = context.watch<CustomerDashboardProvider>();
     final payments = context.watch<RecentPaymentsProvider>();
+    final notifications = context.watch<NotificationProvider>();
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('My Loans'),
         actions: [
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                tooltip: t.t('notifications'),
+                onPressed: () => context.push(AppRoutes.customerNotifications),
+                icon: const Icon(Icons.notifications_outlined),
+              ),
+              if (notifications.unreadCount > 0)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      notifications.unreadCount > 9
+                          ? '9+'
+                          : '${notifications.unreadCount}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             onPressed: () => context.push(AppRoutes.customerProfile),
             icon: const Icon(Icons.person_outline),
@@ -43,11 +95,14 @@ class CustomerDashboardScreen extends StatelessWidget {
             dashboard.refresh(),
             payments.refresh(),
             context.read<CustomerLoansProvider>().refresh(),
+            notifications.refresh(isCustomer: true),
+            context.read<LocationRequestProvider>().refreshCustomerRequests(),
           ]);
         },
         child: ListView(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
           children: [
+            const CustomerLocationBanner(),
             Text(
               'Welcome, ${auth.session?.user.name ?? 'Customer'}',
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),

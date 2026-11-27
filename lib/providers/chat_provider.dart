@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/network/realtime_socket_service.dart';
 import '../features/chat/data/chat_repository.dart';
 import '../features/chat/domain/models/chat_channel.dart';
 import '../features/chat/domain/models/chat_message_model.dart';
@@ -32,6 +33,8 @@ class ChatProvider extends ChangeNotifier {
 
   Timer? _pollTimer;
   Timer? _recordTimer;
+  StreamSubscription<Map<String, dynamic>>? _socketSub;
+  RealtimeSocketService? _socket;
   int _pollThreadId = 0;
   bool _pollIsCustomer = true;
   ChatChannel _pollChannel = ChatChannel.live;
@@ -40,9 +43,32 @@ class ChatProvider extends ChangeNotifier {
   // Voice services
   final _voiceRecorder = VoiceRecorderService();
 
+  void attachRealtimeSocket(
+    RealtimeSocketService socket, {
+    required String baseUrl,
+    String? token,
+  }) {
+    _socket = socket;
+    socket.connect(baseUrl: baseUrl, bearerToken: token);
+    _socketSub?.cancel();
+    _socketSub = socket.events.listen((event) {
+      final channel = event['channel']?.toString() ?? '';
+      if (_pollThreadId > 0 && channel.contains('thread.$_pollThreadId')) {
+        loadThreadDetail(
+          _pollThreadId,
+          isCustomer: _pollIsCustomer,
+          channel: _pollChannel,
+          keepOldMessagesOnError: true,
+        );
+      }
+    });
+  }
+
   Future<void> loadThreads({
     required bool isCustomer,
     ChatChannel channel = ChatChannel.live,
+    int? locationId,
+    String? scope,
   }) async {
     inboxLoading = true;
     error = null;
@@ -50,7 +76,11 @@ class ChatProvider extends ChangeNotifier {
     try {
       final res = isCustomer
           ? await _repo.getCustomerChats(channel: channel)
-          : await _repo.getStaffChats(channel: channel);
+          : await _repo.getStaffChats(
+              channel: channel,
+              locationId: locationId,
+              scope: scope,
+            );
       threads =
           res.map((t) => _normalizeThread(t, isCustomer: isCustomer)).toList();
       if (!isCustomer && channel == ChatChannel.live) {
@@ -131,17 +161,24 @@ class ChatProvider extends ChangeNotifier {
     _pollThreadId = threadId;
     _pollIsCustomer = isCustomer;
     _pollChannel = channel;
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-      await loadThreadDetail(_pollThreadId,
-          isCustomer: _pollIsCustomer,
-          channel: _pollChannel,
-          keepOldMessagesOnError: true);
-      await markRead(_pollThreadId,
-          isCustomer: _pollIsCustomer, channel: _pollChannel);
-    });
+    _socket?.subscribe('private-loan.chat.thread.$threadId');
+    _pollTimer = Timer.periodic(
+      Duration(seconds: _socket?.isConnected == true ? 20 : 5),
+      (_) async {
+        await loadThreadDetail(_pollThreadId,
+            isCustomer: _pollIsCustomer,
+            channel: _pollChannel,
+            keepOldMessagesOnError: true);
+        await markRead(_pollThreadId,
+            isCustomer: _pollIsCustomer, channel: _pollChannel);
+      },
+    );
   }
 
   void stopPolling() {
+    if (_pollThreadId > 0) {
+      _socket?.unsubscribe('private-loan.chat.thread.$_pollThreadId');
+    }
     _pollTimer?.cancel();
     _pollTimer = null;
     _pollThreadId = 0;
@@ -150,6 +187,7 @@ class ChatProvider extends ChangeNotifier {
   @override
   void dispose() {
     stopPolling();
+    _socketSub?.cancel();
     _recordTimer?.cancel();
     _voiceRecorder.dispose();
     super.dispose();

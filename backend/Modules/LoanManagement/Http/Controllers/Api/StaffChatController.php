@@ -2,25 +2,31 @@
 
 namespace Modules\LoanManagement\Http\Controllers\Api;
 
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\LoanManagement\Entities\LoanChatThread;
 use Modules\LoanManagement\Http\Requests\StoreChatMessageRequest;
 use Modules\LoanManagement\Http\Requests\StoreChatThreadRequest;
 use Modules\LoanManagement\Http\Resources\ChatMessageResource;
 use Modules\LoanManagement\Http\Resources\ChatThreadResource;
+use Modules\LoanManagement\Services\BranchPermissionService;
 use Modules\LoanManagement\Services\LoanChatService;
 
 class StaffChatController extends Controller
 {
     public function __construct(
         protected LoanChatService $chat,
+        protected BranchPermissionService $branchPerms,
     ) {
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        $staff = request()->user();
-        $threads = $this->chat->listStaffThreads($staff);
+        $staff = $request->user();
+        $locationId = $request->query('location_id') ? (int)$request->query('location_id') : null;
+        $scope = $request->query('scope') ? (string)$request->query('scope') : null;
+
+        $threads = $this->chat->listStaffThreads($staff, $locationId, $scope);
 
         return response()->json([
             'success' => true,
@@ -32,9 +38,12 @@ class StaffChatController extends Controller
     public function store(StoreChatThreadRequest $request)
     {
         $staff = $request->user();
-        $payload = $request->validated();
+        if (!$this->branchPerms->isOwnerOrAdmin($staff) && !$this->branchPerms->hasPermission($staff, 'loan.chat.reply')) {
+            abort(403, 'Forbidden');
+        }
 
-        $thread = $this->chat->createThread($payload, 'staff', (int)($staff->id ?? 0));
+        $payload = $request->validated();
+        $thread = $this->chat->createThread($payload, 'staff', (int)($staff->id ?? 0), $staff);
 
         return response()->json([
             'success' => true,
@@ -46,7 +55,7 @@ class StaffChatController extends Controller
     public function show($thread)
     {
         $staff = request()->user();
-        $data = $this->chat->showThread((int)$thread, 'staff', (int)($staff->id ?? 0));
+        $data = $this->chat->showThread((int)$thread, 'staff', (int)($staff->id ?? 0), $staff);
 
         return response()->json([
             'success' => true,
@@ -63,19 +72,12 @@ class StaffChatController extends Controller
         $staff = request()->user();
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
 
-        $raw = (string)env('ADMINISTRATOR_USERNAMES', '');
-        $allowed = collect(explode(',', $raw))
-            ->map(fn ($v) => strtolower(trim((string)$v)))
-            ->filter()
-            ->values()
-            ->all();
-
         $staffId = (int)($staff->id ?? 0);
-        $username = strtolower(trim((string)($staff->username ?? $staff->email ?? $staff->name ?? '')));
-        $isAdmin = in_array($username, $allowed, true);
+        $isAdmin = $this->branchPerms->isOwnerOrAdmin($staff);
         $isAssigned = $threadModel->staff_id !== null && (int)$threadModel->staff_id === $staffId;
         $isCreator = (string)($threadModel->created_by_type ?? '') === 'staff' && (int)($threadModel->created_by_id ?? 0) === $staffId;
-        if (!$isAdmin && !$isAssigned && !$isCreator) {
+
+        if (!$this->branchPerms->canAccessLocation($staff, $threadModel->location_id) || (!$isAdmin && !$isAssigned && !$isCreator)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Forbidden',
@@ -105,11 +107,7 @@ class StaffChatController extends Controller
     {
         $staff = $request->user();
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
-
-        // If assigned, only assigned staff can reply. Admin checks should be enforced by middleware/policies.
-        if ($threadModel->staff_id !== null && (int)$threadModel->staff_id !== (int)($staff->id ?? 0)) {
-            abort(403, 'Forbidden');
-        }
+        $this->chat->assertStaffCanAccessThread($staff, $threadModel, 'loan.chat.reply');
 
         $type = (string)$request->input('message_type');
 
@@ -155,6 +153,8 @@ class StaffChatController extends Controller
     {
         $staff = request()->user();
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
+        $this->chat->assertStaffCanAccessThread($staff, $threadModel, 'loan.chat.view');
+
         $this->chat->markAsRead($threadModel, 'staff', (int)($staff->id ?? 0));
 
         return response()->json([
@@ -168,6 +168,8 @@ class StaffChatController extends Controller
     {
         $staff = request()->user();
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
+        $this->chat->assertStaffCanAccessThread($staff, $threadModel, 'loan.chat.close');
+
         $this->chat->closeThread($threadModel, 'staff:' . (int)($staff->id ?? 0));
 
         return response()->json([
@@ -179,7 +181,10 @@ class StaffChatController extends Controller
 
     public function reopen($thread)
     {
+        $staff = request()->user();
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
+        $this->chat->assertStaffCanAccessThread($staff, $threadModel, 'loan.chat.close');
+
         $this->chat->reopenThread($threadModel);
 
         return response()->json([
@@ -191,8 +196,21 @@ class StaffChatController extends Controller
 
     public function assign($thread)
     {
+        $staff = request()->user();
+        if (!$this->branchPerms->isOwnerOrAdmin($staff) && !$this->branchPerms->hasPermission($staff, 'loan.chat.assign')) {
+            abort(403, 'You do not have permission to assign chats.');
+        }
+
         $threadModel = LoanChatThread::query()->findOrFail((int)$thread);
+        if (!$this->branchPerms->canAccessLocation($staff, $threadModel->location_id)) {
+            abort(403, 'Branch access denied.');
+        }
+
         $staffId = (int)request()->input('staff_id');
+        if ($staffId <= 0) {
+            abort(422, 'staff_id is required.');
+        }
+
         $this->chat->assignStaff($threadModel, $staffId);
 
         return response()->json([

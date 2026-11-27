@@ -28,6 +28,8 @@ import '../../features/chat/presentation/screens/chat_detail_screen.dart';
 import '../../features/chat/presentation/screens/customer_chat_inbox_screen.dart';
 import '../../features/chat/presentation/screens/staff_chat_inbox_screen.dart';
 import '../../features/chat/domain/models/chat_channel.dart';
+import '../../features/notifications/presentation/screens/notification_inbox_screen.dart';
+import '../../features/staff/presentation/screens/staff_payment_proofs_screen.dart';
 import '../../shared/presentation/screens/gps_tracking_screen.dart';
 import '../../features/settings/presentation/screens/server_settings_screen.dart';
 
@@ -54,6 +56,8 @@ class AppRoutes {
   static const staffGps = '/staff/gps';
   static const staffChats = '/staff/chats';
   static const staffChatDetail = '/staff/chats/:id';
+  static const staffNotifications = '/staff/notifications';
+  static const staffPaymentProofs = '/staff/payment-proofs';
   static const staffSettings = '/staff/settings';
 
   // Customer
@@ -65,6 +69,7 @@ class AppRoutes {
   static const customerGps = '/customer/gps';
   static const customerChats = '/customer/chats';
   static const customerChatDetail = '/customer/chats/:id';
+  static const customerNotifications = '/customer/notifications';
   static const customerProfile = '/customer/profile';
   static const customerSettings = '/customer/settings';
 
@@ -169,8 +174,21 @@ GoRouter createRouter(AuthProvider auth) {
           path: AppRoutes.staffVisitCreate,
           builder: (_, __) => const StaffCollectionVisitScreen()),
       GoRoute(
-          path: AppRoutes.staffGps,
-          builder: (_, __) => const GpsTrackingScreen()),
+        path: AppRoutes.staffGps,
+        builder: (_, state) {
+          final extra = state.extra is Map ? state.extra as Map : const {};
+          return GpsTrackingScreen(
+            requestId: extra['requestId'] is int ? extra['requestId'] as int : null,
+            customerName: extra['customerName']?.toString(),
+          );
+        },
+      ),
+      GoRoute(
+          path: AppRoutes.staffNotifications,
+          builder: (_, __) => const NotificationInboxScreen(isCustomer: false)),
+      GoRoute(
+          path: AppRoutes.staffPaymentProofs,
+          builder: (_, __) => const StaffPaymentProofsScreen()),
       GoRoute(
           path: AppRoutes.staffChats,
           builder: (_, __) => const StaffChatInboxScreen()),
@@ -201,11 +219,33 @@ GoRouter createRouter(AuthProvider auth) {
             loanId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0),
       ),
       GoRoute(
-          path: AppRoutes.customerPay,
-          builder: (_, __) => const AbaKhqrScreen()),
+        path: AppRoutes.customerPay,
+        builder: (_, state) {
+          final extra = state.extra is Map ? state.extra as Map : const {};
+          return AbaKhqrScreen(
+            loanId: extra['loanId'] is int ? extra['loanId'] as int : 0,
+            scheduleId: extra['scheduleId'] is int ? extra['scheduleId'] as int : null,
+            amount: extra['amount'] is num ? (extra['amount'] as num).toDouble() : 0,
+            currency: extra['currency']?.toString() ?? 'USD',
+            openProofSheetInitially: true,
+          );
+        },
+      ),
       GoRoute(
-          path: AppRoutes.customerKhqr,
-          builder: (_, __) => const AbaKhqrScreen()),
+        path: AppRoutes.customerKhqr,
+        builder: (_, state) {
+          final extra = state.extra is Map ? state.extra as Map : const {};
+          return AbaKhqrScreen(
+            loanId: extra['loanId'] is int ? extra['loanId'] as int : 0,
+            scheduleId: extra['scheduleId'] is int ? extra['scheduleId'] as int : null,
+            amount: extra['amount'] is num ? (extra['amount'] as num).toDouble() : 0,
+            currency: extra['currency']?.toString() ?? 'USD',
+          );
+        },
+      ),
+      GoRoute(
+          path: AppRoutes.customerNotifications,
+          builder: (_, __) => const NotificationInboxScreen(isCustomer: true)),
       GoRoute(
           path: AppRoutes.customerChats,
           builder: (_, __) => const CustomerChatInboxScreen()),
