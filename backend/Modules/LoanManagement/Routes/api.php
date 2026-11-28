@@ -5,16 +5,40 @@ use Modules\LoanManagement\Http\Controllers\Api\AuthProfileController;
 use Modules\LoanManagement\Http\Controllers\Api\CustomerChatController;
 use Modules\LoanManagement\Http\Controllers\Api\CustomerLocationRequestController;
 use Modules\LoanManagement\Http\Controllers\Api\CustomerPaymentController;
+use Modules\LoanManagement\Http\Controllers\Api\FeedController;
 use Modules\LoanManagement\Http\Controllers\Api\NotificationController;
 use Modules\LoanManagement\Http\Controllers\Api\StaffChatController;
 use Modules\LoanManagement\Http\Controllers\Api\StaffLocationRequestController;
 use Modules\LoanManagement\Http\Controllers\Api\StaffPaymentProofController;
+use Modules\LoanManagement\Http\Controllers\Api\TelegramAuthController;
 
 Route::prefix('loan-management')->group(function () {
-    // Public bank/KHQR callback (authenticated via X-Webhook-Secret header).
+    // Public bank/KHQR & Telegram Bot webhooks.
     Route::post('webhooks/khqr', [CustomerPaymentController::class, 'khqrWebhook']);
+    Route::post('webhooks/telegram-auth', [TelegramAuthController::class, 'webhook']);
+
+    // Public News Feed & Telegram Auth (accessible without login, rate-limited).
+    Route::prefix('public')->middleware(['throttle:60,1'])->group(function () {
+        Route::get('feed', [FeedController::class, 'publicIndex']);
+        Route::get('feed/{post}', [FeedController::class, 'publicShow']);
+        Route::get('feed/{post}/comments', [FeedController::class, 'publicComments']);
+        Route::post('feed/{post}/view', [FeedController::class, 'recordView']);
+
+        Route::post('auth/telegram/init', [TelegramAuthController::class, 'init']);
+        Route::get('auth/telegram/{token}/status', [TelegramAuthController::class, 'status']);
+    });
 
     Route::prefix('customer')->middleware(['auth:api'])->group(function () {
+        Route::post('feed', [FeedController::class, 'customerStore']);
+        Route::delete('feed/{post}', [FeedController::class, 'customerDestroy']);
+        Route::post('feed/{post}/like', [FeedController::class, 'toggleLike']);
+        Route::post('feed/{post}/bookmark', [FeedController::class, 'toggleBookmark']);
+        Route::post('feed/{post}/share', [FeedController::class, 'sharePost']);
+        Route::post('feed/{post}/comments', [FeedController::class, 'storeComment']);
+        Route::post('feed/follow', [FeedController::class, 'toggleFollow']);
+        Route::post('feed/report', [FeedController::class, 'report']);
+        Route::post('feed/block', [FeedController::class, 'blockUser']);
+        Route::post('feed/presign-upload', [FeedController::class, 'presignUpload']);
         Route::get('chats', [CustomerChatController::class, 'index']);
         Route::post('chats', [CustomerChatController::class, 'store']);
         Route::get('chats/{thread}', [CustomerChatController::class, 'show']);
@@ -80,5 +104,13 @@ Route::prefix('loan-management')->group(function () {
         Route::get('location-requests/{locationRequest}', [StaffLocationRequestController::class, 'show']);
         Route::post('location-requests/{locationRequest}/stop', [StaffLocationRequestController::class, 'stop']);
         Route::get('customers/{customer}/location-requests', [StaffLocationRequestController::class, 'customerHistory']);
+
+        // Staff News Feed Management & Moderation (Branch & Permission Scoped)
+        Route::get('feed', [FeedController::class, 'staffIndex']);
+        Route::post('feed', [FeedController::class, 'store']);
+        Route::delete('feed/{post}', [FeedController::class, 'destroy']);
+        Route::post('feed/presign-upload', [FeedController::class, 'presignUpload']);
+        Route::get('feed/reports', [FeedController::class, 'reports']);
+        Route::post('feed/reports/{report}/resolve', [FeedController::class, 'resolveReport']);
     });
 });

@@ -1,13 +1,66 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/network/api_response.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/utils/parsers.dart';
 import '../models/auth_response_model.dart';
+
+class TelegramAuthInitResult {
+  const TelegramAuthInitResult({
+    required this.token,
+    required this.botDeepLink,
+  });
+
+  final String token;
+  final String botDeepLink;
+}
+
+class TelegramAuthPollResult {
+  const TelegramAuthPollResult({
+    required this.status,
+    required this.apiToken,
+    required this.userMap,
+    required this.isNewCustomer,
+  });
+
+  final String status;
+  final String apiToken;
+  final Map<String, dynamic> userMap;
+  final bool isNewCustomer;
+}
 
 class AuthService {
   AuthService(this._client);
 
   final DioClient _client;
+
+  Future<TelegramAuthInitResult> initTelegramAuth() async {
+    final res = await _client.post<dynamic>('/public/auth/telegram/init');
+    final api = ApiResponseModel.fromJson(parseMap(res.data));
+    if (!api.success) {
+      throw api.message.isEmpty
+          ? 'Failed to start Telegram login'
+          : api.message;
+    }
+    final data = parseMap(api.data);
+    return TelegramAuthInitResult(
+      token: parseString(data['token']),
+      botDeepLink: parseString(data['bot_deep_link']),
+    );
+  }
+
+  Future<TelegramAuthPollResult> pollTelegramAuth(String token) async {
+    final res =
+        await _client.get<dynamic>('/public/auth/telegram/$token/status');
+    final api = ApiResponseModel.fromJson(parseMap(res.data));
+    final data = parseMap(api.data);
+    return TelegramAuthPollResult(
+      status: parseString(data['status']),
+      apiToken: parseString(data['token']),
+      userMap: parseMap(data['user']),
+      isNewCustomer: parseBool(data['is_new_customer']),
+    );
+  }
 
   Future<AuthResponseModel> staffLogin(
       {required String username, required String password}) async {

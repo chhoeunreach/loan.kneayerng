@@ -19,12 +19,14 @@ import 'features/customer/data/repositories/customer_repository.dart';
 import 'features/customer/data/repositories/loan_repository.dart';
 import 'features/customer/data/repositories/payment_repository.dart';
 import 'features/chat/data/chat_repository.dart';
+import 'features/feed/data/feed_repository.dart';
 import 'features/location/data/location_request_repository.dart';
 import 'features/notifications/data/notification_repository.dart';
 import 'features/staff/data/staff_loan_repository.dart';
 import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/customer_providers.dart';
+import 'providers/feed_provider.dart';
 import 'providers/location_request_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/server_provider.dart';
@@ -107,6 +109,9 @@ class _Bootstrap extends StatelessWidget {
         ),
         ProxyProvider<DioClient, LocationRequestRepository>(
           update: (_, dio, __) => LocationRequestRepository(dio),
+        ),
+        ProxyProvider<DioClient, FeedRepository>(
+          update: (_, dio, __) => FeedRepository(dio),
         ),
         ChangeNotifierProxyProvider2<AuthRepository, SecureStorageService,
             AuthProvider>(
@@ -197,6 +202,10 @@ class _Bootstrap extends StatelessWidget {
           create: (context) => LocationRequestProvider(
               context.read<LocationRequestRepository>()),
           update: (_, repo, prev) => prev ?? LocationRequestProvider(repo),
+        ),
+        ChangeNotifierProxyProvider<FeedRepository, FeedProvider>(
+          create: (context) => FeedProvider(context.read<FeedRepository>()),
+          update: (_, repo, prev) => prev ?? FeedProvider(repo),
         ),
         ProxyProvider<AuthProvider, GoRouter>(
           update: (_, auth, __) => createRouter(auth),

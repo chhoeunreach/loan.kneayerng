@@ -1,0 +1,418 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+
+import '../../../../core/network/api_error_helper.dart';
+import '../../../../core/utils/app_formatters.dart';
+import '../../../../core/widgets/app_snackbar.dart';
+import '../../../../core/widgets/auth_network_image.dart';
+import '../../../../providers/auth_provider.dart';
+import '../../../../shared/widgets/state_widgets.dart';
+import '../../data/feed_repository.dart';
+import '../../domain/models/feed_post_model.dart';
+
+class StaffFeedManageScreen extends StatefulWidget {
+  const StaffFeedManageScreen({super.key});
+
+  @override
+  State<StaffFeedManageScreen> createState() => _StaffFeedManageScreenState();
+}
+
+class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
+  bool _loading = true;
+  String? _error;
+  List<FeedPostModel> _posts = const [];
+  List<Map<String, dynamic>> _reports = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final repo = context.read<FeedRepository>();
+      final locationId = context.read<AuthProvider>().activeLocationId;
+      final posts = await repo.getStaffPosts(locationId: locationId);
+      List<Map<String, dynamic>> reports = const [];
+      if (mounted && context.read<AuthProvider>().hasPermission('loan.feed.delete')) {
+        try {
+          reports = await repo.getReports();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _posts = posts;
+        _reports = reports;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = extractApiMessage(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openCreateDialog() async {
+    final titleCtrl = TextEditingController();
+    final contentCtrl = TextEditingController();
+    final priceCtrl = TextEditingController();
+    final monthlyCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    String postType = 'product_promo';
+    String ctaType = 'chat';
+    bool isPinned = false;
+    bool sendPush = false;
+    File? image;
+    bool saving = false;
+    final picker = ImagePicker();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            18,
+            18,
+            MediaQuery.viewInsetsOf(ctx).bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Publish Shop News Feed Post',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: postType,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'product_promo', child: Text('Product Promo')),
+                    DropdownMenuItem(
+                        value: 'announcement', child: Text('Announcement')),
+                    DropdownMenuItem(value: 'photo', child: Text('Photo')),
+                    DropdownMenuItem(value: 'video', child: Text('Video')),
+                    DropdownMenuItem(value: 'tips', child: Text('Tips')),
+                  ],
+                  onChanged: (v) =>
+                      setModalState(() => postType = v ?? 'product_promo'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Title',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: contentCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Description',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: priceCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Price (USD)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: monthlyCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Est. Monthly',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: ctaType,
+                  decoration: const InputDecoration(
+                    labelText: 'Call-to-Action Button',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'chat', child: Text('Live Chat')),
+                    DropdownMenuItem(value: 'call', child: Text('Phone Call')),
+                    DropdownMenuItem(value: 'none', child: Text('None')),
+                  ],
+                  onChanged: (v) => setModalState(() => ctaType = v ?? 'chat'),
+                ),
+                if (ctaType == 'call') ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Shop Phone',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                CheckboxListTile(
+                  value: isPinned,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Pin to top of News Feed'),
+                  onChanged: (v) =>
+                      setModalState(() => isPinned = v ?? false),
+                ),
+                CheckboxListTile(
+                  value: sendPush,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Send Push Notification to followers'),
+                  onChanged: (v) =>
+                      setModalState(() => sendPush = v ?? false),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final f = await picker.pickImage(
+                      source: ImageSource.gallery,
+                      imageQuality: 85,
+                    );
+                    if (f != null) setModalState(() => image = File(f.path));
+                  },
+                  icon: const Icon(Icons.image_outlined),
+                  label: Text(
+                    image == null ? 'Select Image' : image!.path.split('/').last,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          if (titleCtrl.text.trim().isEmpty) {
+                            AppSnackBar.showError(context, 'Title is required');
+                            return;
+                          }
+                          setModalState(() => saving = true);
+                          try {
+                            final locationId =
+                                context.read<AuthProvider>().activeLocationId;
+                            await context.read<FeedRepository>().createStaffPost(
+                                  title: titleCtrl.text,
+                                  content: contentCtrl.text,
+                                  postType: postType,
+                                  locationId: locationId,
+                                  price: double.tryParse(priceCtrl.text.trim()),
+                                  estimatedMonthlyPayment:
+                                      double.tryParse(monthlyCtrl.text.trim()),
+                                  ctaType: ctaType,
+                                  ctaPhone: phoneCtrl.text,
+                                  isPinned: isPinned,
+                                  sendPush: sendPush,
+                                  mediaFile: image,
+                                );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              AppSnackBar.showSuccess(
+                                  context, 'Post published');
+                              _load();
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              AppSnackBar.showError(
+                                  context, extractApiMessage(e));
+                            }
+                          } finally {
+                            if (ctx.mounted) {
+                              setModalState(() => saving = false);
+                            }
+                          }
+                        },
+                  child: Text(saving ? 'Publishing...' : 'Publish'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deletePost(FeedPostModel post) async {
+    try {
+      await context.read<FeedRepository>().deleteStaffPost(post.id);
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Post deleted');
+      _load();
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  Future<void> _resolveReport(int reportId, String action) async {
+    try {
+      await context.read<FeedRepository>().resolveReport(reportId, action);
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Moderation action applied');
+      _load();
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final canCreate = auth.hasPermission('loan.feed.create');
+    final canDelete = auth.hasPermission('loan.feed.delete');
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('News Feed CMS'),
+          actions: [
+            IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          ],
+          bottom: TabBar(
+            tabs: [
+              Tab(text: 'Posts (${_posts.length})'),
+              Tab(text: 'Reports (${_reports.length})'),
+            ],
+          ),
+        ),
+        floatingActionButton: canCreate
+            ? FloatingActionButton.extended(
+                onPressed: _openCreateDialog,
+                icon: const Icon(Icons.add),
+                label: const Text('New Post'),
+              )
+            : null,
+        body: _loading && _posts.isEmpty
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null && _posts.isEmpty
+                ? ErrorStateWidget(message: _error!, onRetry: _load)
+                : TabBarView(
+                    children: [
+                      _posts.isEmpty
+                          ? const EmptyStateWidget(message: 'No posts yet')
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: _posts.length,
+                              itemBuilder: (_, i) {
+                                final post = _posts[i];
+                                final img = post.displayImageUrls.isNotEmpty
+                                    ? post.displayImageUrls.first
+                                    : '';
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  child: ListTile(
+                                    leading: img.isEmpty
+                                        ? const CircleAvatar(
+                                            child: Icon(Icons.article_outlined),
+                                          )
+                                        : ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            child: SizedBox(
+                                              width: 52,
+                                              height: 52,
+                                              child: AuthNetworkImage(
+                                                url: img,
+                                                memCacheWidth: 150,
+                                                fallback: const Icon(
+                                                    Icons.image_outlined),
+                                              ),
+                                            ),
+                                          ),
+                                    title: Text(
+                                      post.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      '${post.postType} • ${post.likesCount} likes • ${post.viewsCount} views • ${AppFormatters.formatDate(post.publishedAt)}',
+                                    ),
+                                    trailing: canDelete
+                                        ? IconButton(
+                                            icon: const Icon(
+                                                Icons.delete_outline,
+                                                color: Colors.red),
+                                            onPressed: () => _deletePost(post),
+                                          )
+                                        : null,
+                                  ),
+                                );
+                              },
+                            ),
+                      _reports.isEmpty
+                          ? const EmptyStateWidget(
+                              message: 'No reported content')
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: _reports.length,
+                              itemBuilder: (_, i) {
+                                final r = _reports[i];
+                                final id = int.tryParse('${r['id']}') ?? 0;
+                                final status = '${r['status'] ?? 'open'}';
+                                return Card(
+                                  child: ListTile(
+                                    title: Text(
+                                        '${r['target_type']} #${r['target_id']} • ${r['reason']}'),
+                                    subtitle: Text('Status: $status'),
+                                    trailing: status == 'open' && canDelete
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              TextButton(
+                                                onPressed: () => _resolveReport(
+                                                    id, 'dismiss'),
+                                                child: const Text('Dismiss'),
+                                              ),
+                                              FilledButton(
+                                                onPressed: () => _resolveReport(
+                                                    id, 'hide_target'),
+                                                style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        Colors.red),
+                                                child: const Text('Hide'),
+                                              ),
+                                            ],
+                                          )
+                                        : null,
+                                  ),
+                                );
+                              },
+                            ),
+                    ],
+                  ),
+      ),
+    );
+  }
+}

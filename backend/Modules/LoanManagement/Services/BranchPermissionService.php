@@ -25,6 +25,10 @@ class BranchPermissionService
         'loan.chat.view_all',
         'loan.location.request',
         'loan.location.view',
+        'loan.feed.view',
+        'loan.feed.create',
+        'loan.feed.publish',
+        'loan.feed.delete',
     ];
 
     public function getBusinessId($user): ?int

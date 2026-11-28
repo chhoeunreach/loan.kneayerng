@@ -255,12 +255,14 @@ class _CustomerDashboardScreenState extends State<CustomerDashboardScreen> {
         currentIndex: 0,
         type: BottomNavigationBarType.fixed,
         onTap: (index) {
-          if (index == 1) context.push(AppRoutes.customerLoans);
-          if (index == 2) context.push(AppRoutes.customerChats);
-          if (index == 3) context.push(AppRoutes.customerProfile);
+          if (index == 1) context.go(AppRoutes.publicFeed);
+          if (index == 2) context.push(AppRoutes.customerLoans);
+          if (index == 3) context.push(AppRoutes.customerChats);
+          if (index == 4) context.push(AppRoutes.customerProfile);
         },
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+          BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'Feed'),
           BottomNavigationBarItem(icon: Icon(Icons.assignment), label: 'Loans'),
           BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'Chat'),
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),

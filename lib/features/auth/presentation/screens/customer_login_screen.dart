@@ -16,6 +16,7 @@ import '../../../../providers/auth_provider.dart';
 import '../widgets/login_failure_dialog.dart';
 import '../widgets/login_progress_dialog.dart';
 import '../widgets/login_status_box.dart';
+import '../widgets/telegram_login_button.dart';
 
 class CustomerLoginScreen extends StatefulWidget {
   const CustomerLoginScreen({super.key});
@@ -236,6 +237,29 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                             color: const Color(0xFF111827),
                             onPressed: _submit,
                           ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Row(
+                          children: [
+                            Expanded(child: Divider()),
+                            Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 10),
+                              child: Text('OR',
+                                  style: TextStyle(
+                                      fontSize: 12, color: Colors.grey)),
+                            ),
+                            Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        const TelegramLoginButton(
+                          label: 'Continue with Telegram',
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton.icon(
+                          onPressed: () => context.go(AppRoutes.publicFeed),
+                          icon: const Icon(Icons.dynamic_feed_outlined),
+                          label: const Text('Browse Public News Feed'),
                         ),
                         if (_statusMessage != null) ...[
                           const SizedBox(height: 16),

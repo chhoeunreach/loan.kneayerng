@@ -2,12 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:knea_yerng_loan/core/cache/loan_photo_cache.dart';
 import 'package:knea_yerng_loan/core/config/app_config.dart';
 import 'package:knea_yerng_loan/core/network/dio_client.dart';
+import 'package:knea_yerng_loan/core/routing/app_router.dart';
 import 'package:knea_yerng_loan/features/auth/models/auth_response_model.dart';
 import 'package:knea_yerng_loan/features/auth/models/auth_session.dart';
 import 'package:knea_yerng_loan/features/auth/models/branch_location_model.dart';
 import 'package:knea_yerng_loan/features/auth/models/user_model.dart';
 import 'package:knea_yerng_loan/features/customer/domain/models/loan_model.dart';
 import 'package:knea_yerng_loan/features/customer/domain/models/payment_submission_model.dart';
+import 'package:knea_yerng_loan/features/feed/domain/models/feed_post_model.dart';
 import 'package:knea_yerng_loan/features/location/domain/models/location_request_model.dart';
 import 'package:knea_yerng_loan/features/notifications/domain/models/loan_notification_model.dart';
 
@@ -220,6 +222,85 @@ void main() {
       );
       final hydrated = loan.copyWith(customerPhotoUrl: '');
       expect(hydrated.customerPhotoUrl, '');
+    });
+  });
+
+  group('Phase 5: Public News Feed & Conditional Routing', () {
+    test('routes guests to public /feed and logged-in customers to dashboard', () {
+      expect(
+        resolveAppRedirect(
+          initializing: false,
+          session: null,
+          matchedLocation: AppRoutes.splash,
+        ),
+        AppRoutes.publicFeed,
+      );
+      expect(
+        resolveAppRedirect(
+          initializing: false,
+          session: null,
+          matchedLocation: AppRoutes.publicFeed,
+        ),
+        isNull,
+      );
+      expect(
+        resolveAppRedirect(
+          initializing: false,
+          session: null,
+          matchedLocation: AppRoutes.customerHome,
+        ),
+        AppRoutes.customerLogin,
+      );
+
+      final customerSession = AuthSession(
+        token: 'tok',
+        userType: 'customer',
+        user: UserModel(id: 5, name: 'Sokha'),
+      );
+      expect(
+        resolveAppRedirect(
+          initializing: false,
+          session: customerSession,
+          matchedLocation: AppRoutes.splash,
+        ),
+        AppRoutes.customerHome,
+      );
+      expect(
+        resolveAppRedirect(
+          initializing: false,
+          session: customerSession,
+          matchedLocation: AppRoutes.publicFeed,
+        ),
+        isNull,
+      );
+    });
+
+    test('FeedPostModel parses reactions, media, and installment info', () {
+      final post = FeedPostModel.fromJson({
+        'id': 10,
+        'uuid': 'abc-123',
+        'author_type': 'staff',
+        'author_id': 2,
+        'author_name': 'KNEAYERNG PP',
+        'post_type': 'product_promo',
+        'title': 'iPhone 16 Pro Max',
+        'content': '0% down payment',
+        'price': 1199,
+        'currency': 'USD',
+        'estimated_monthly_payment': 65,
+        'media_urls': ['https://cdn.kytech.info/feed/1.jpg'],
+        'is_liked': true,
+        'my_reaction': 'love',
+        'likes_count': 42,
+      });
+
+      expect(post.displayImageUrls, ['https://cdn.kytech.info/feed/1.jpg']);
+      expect(post.estimatedMonthlyPayment, 65);
+      expect(post.myReaction, 'love');
+      expect(
+        post.copyWith(myReaction: 'like', likesCount: 43).likesCount,
+        43,
+      );
     });
   });
 }

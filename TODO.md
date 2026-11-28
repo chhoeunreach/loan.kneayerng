@@ -199,6 +199,73 @@
 
 ---
 
+## Phase 5 — Facebook-Style Global Public News Feed (`mysql_feed`) & Telegram Quick Register/Login (Priority: High)
+
+### [x] `P5-01` Dedicated `mysql_feed` Database, Facebook-Style Schema & High-Scale API
+- **Scope:** Backend (`backend/Modules/LoanManagement/`)
+- **Target Files:**
+  - `backend/Modules/LoanManagement/Providers/LoanManagementServiceProvider.php` *(registers `mysql_feed` connection via `DB_FEED_*` env vars)*
+  - `backend/Modules/LoanManagement/Database/Migrations/2026_11_27_000006_create_loan_feed_tables.php` *(`loan_feed_posts`, `loan_feed_media`, `loan_feed_reactions`, `loan_feed_comments`, `loan_feed_bookmarks`, `loan_feed_follows`, `loan_feed_reports`)*
+  - `backend/Modules/LoanManagement/Entities/LoanFeedPost.php`, `LoanFeedMedia.php`, `LoanFeedComment.php`, `LoanFeedLike.php`
+  - `backend/Modules/LoanManagement/Services/LoanFeedService.php` & `FeedController.php` *(cursor pagination, Redis cache + buffered views, 7 Facebook reactions, nested comments)*
+  - `backend/Modules/LoanManagement/Services/BranchPermissionService.php` & `Routes/api.php`
+- **Remaining Tasks:** *(all completed)*
+  - [x] Add Bookmark, Follow (`branch`/`shop`), Share (`shared_post_id`), and UGC Moderation/Report (`loan_feed_reports`) API endpoints (required for Apple/Google public social feeds).
+  - [x] Add Artisan scheduled command to flush buffered `Redis::sMembers('loan_feed:views_dirty')` counters into `mysql_feed` every minute and recompute `hot_score`. → `Console/Commands/FlushLoanFeedViews.php` (`loan-feed:flush-views`, scheduled `everyMinute()` in `LoanManagementServiceProvider`).
+  - [x] Add Presigned Direct Upload endpoint (`POST /feed/presign-upload`) for global Object Storage (Cloudflare R2 / S3 / MinIO) + HLS video transcoding queue job. → `Jobs/TranscodeFeedVideoJob.php`, dispatched from `LoanFeedService::persistMediaItems()` for video media.
+  - [x] Wire optional `send_push` flag in `LoanFeedService::createPost` to broadcast via `LoanNotificationService`.
+- **Acceptance / Review Criteria:**
+  - `mysql_feed` has zero SQL foreign keys to POS/HR databases so it can live on its own DB server/read-replica cleanly.
+  - `GET /api/loan-management/public/feed` uses cursor pagination + Redis cache + `throttle:60,1` and works without `auth:api`.
+  - Staff endpoints enforce `loan.feed.*` permissions and `permitted_locations()` branch isolation.
+
+### [x] `P5-02` Backend Telegram Bot Deep-Link Auth & Customer/Lead Registration
+- **Scope:** Backend (`Modules\LoanManagement`)
+- **Target Files:**
+  - New migration: `loan_telegram_auth_sessions` (`token`, `status` [`pending`|`verified`|`expired`], `telegram_user_id`, `telegram_username`, `phone`, `customer_id`, `api_token`, `expires_at`)
+  - New controller/service: `TelegramAuthController`, `TelegramAuthService`
+  - `backend/Modules/LoanManagement/Routes/api.php`
+- **Tasks:**
+  - `POST /api/loan-management/public/auth/telegram/init`: creates short-lived `login_token` (5 min expiry) and returns `bot_deep_link` (`https://t.me/<bot>?start=auth_<token>`).
+  - Telegram Bot webhook handler: receives `/start auth_<token>` and requests 1-tap **Share Phone Number** (`request_contact`) if phone is not yet linked.
+  - Match verified `phone` or `telegram_user_id` against existing POS 6.12 customer record; if not found, auto-create a registered Customer/Lead profile (`phone`, `telegram_user_id`, `name`) so new visitors can Chat & Like immediately.
+  - `GET /api/loan-management/public/auth/telegram/{token}/status`: returns `{ status, token, user, is_new_customer }` once verified.
+- **Acceptance / Review Criteria:**
+  - Existing loan customers logging in via Telegram land directly on their active loans & Customer Dashboard.
+  - Expired/reused `login_token` is rejected (`422`); webhook verifies Telegram secret header (`X-Telegram-Bot-Api-Secret-Token`).
+
+### [x] `P5-03` Flutter Public News Feed, Staff Feed CMS & Conditional Landing Route
+- **Scope:** Flutter (`lib/features/feed/`, `lib/core/routing/app_router.dart`, `lib/features/customer_dashboard/`, `lib/features/staff_dashboard/`)
+- **Target Files:**
+  - New: `lib/features/feed/domain/models/feed_post_model.dart`, `lib/features/feed/data/feed_repository.dart`, `lib/providers/feed_provider.dart`
+  - New: `lib/features/feed/presentation/screens/public_feed_screen.dart`, `lib/features/feed/presentation/screens/staff_feed_manage_screen.dart`
+  - `lib/core/routing/app_router.dart`, `lib/main.dart`
+  - `lib/features/customer_dashboard/presentation/screens/customer_dashboard_screen.dart`
+  - `lib/features/staff_dashboard/presentation/screens/staff_dashboard_screen.dart`
+- **Tasks:**
+  - Route `session == null` on splash to `AppRoutes.publicFeed` (`/feed`) instead of forcing login immediately.
+  - Route `session.isCustomer` to `AppRoutes.customerHome` (`CustomerDashboardScreen`) and add a **Feed** tab in Customer bottom navigation.
+  - Build `PublicFeedScreen`: category filter chips (`All`, `Promo`, `Products`, `Announcements`, `Tips`), Hive cached initial feed, `AuthNetworkImage` (`memCacheWidth` + fixed `AspectRatio`), full-screen image preview, Like/View counts, **Login / Telegram Sign-In** banner, and Hybrid CTA (**Call / Telegram** for guests, **Live Chat** when logged in).
+  - Build `StaffFeedManageScreen` (gated by `loan.feed.create` / `loan.feed.delete`) for publishing/deleting branch posts from Staff Dashboard.
+- **Acceptance / Review Criteria:**
+  - Opening the app logged out displays `PublicFeedScreen`; all `/customer/*` and `/staff/*` routes remain strictly protected.
+  - Logging in as a customer navigates to `CustomerDashboardScreen`, with `/feed` accessible from the bottom bar.
+
+### [x] `P5-04` Flutter "Continue with Telegram" UI & iOS Store Compliance
+- **Scope:** Flutter (`lib/features/auth/`, `lib/features/feed/`)
+- **Target Files:**
+  - `lib/features/auth/presentation/screens/customer_login_screen.dart`
+  - `lib/features/feed/presentation/screens/public_feed_screen.dart`
+  - `lib/features/auth/data/auth_repository.dart`, `lib/providers/auth_provider.dart`
+- **Tasks:**
+  - Add **"Continue with Telegram"** button on `PublicFeedScreen` banner and `CustomerLoginScreen` (launches Telegram deep link via `url_launcher` and polls `/public/auth/telegram/{token}/status` with timeout & cancel).
+  - Add **"Browse Public News Feed"** back-navigation option on `CustomerLoginScreen`.
+  - Verify App Store Guideline 4.8 compliance before iOS release (pair with Sign in with Apple if required for third-party sign-in).
+- **Acceptance / Review Criteria:**
+  - Customer/new visitor completes Telegram confirmation and auto-navigates to `CustomerDashboardScreen` without typing a password.
+
+---
+
 ## Section 5 — Verification & Code Review Checklist (For Reviewing Agents)
 
 Run these checks before marking any phase or PR complete:

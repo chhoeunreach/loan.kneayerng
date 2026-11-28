@@ -212,6 +212,37 @@ class AuthRepository {
     return session;
   }
 
+  Future<TelegramAuthInitResult> initTelegramLogin() =>
+      _service.initTelegramAuth();
+
+  Future<AuthSession?> pollAndCompleteTelegramLogin(String loginToken) async {
+    final res = await _service.pollTelegramAuth(loginToken);
+    if (res.status == 'expired') {
+      throw ApiException(
+          message: 'Telegram login expired. Please try again.', statusCode: 422);
+    }
+    if (res.status != 'verified' || res.apiToken.isEmpty) {
+      return null;
+    }
+
+    await _storage.write(key: StorageKeys.token, value: res.apiToken);
+    await _storage.write(
+        key: StorageKeys.userType, value: UserType.customer.value);
+
+    final user = res.userMap.isNotEmpty
+        ? UserModel.fromJson(res.userMap)
+        : await fetchCustomerProfile();
+
+    final session = AuthSession(
+      token: res.apiToken,
+      userType: UserType.customer.value,
+      user: user,
+      permissions: const [],
+    );
+    await persistSession(session);
+    return session;
+  }
+
   Future<UserModel> fetchCustomerProfile() async {
     final res = await _authedClient.get<dynamic>('/customer/profile');
     final api = ApiResponseModel.fromJson(parseMap(res.data));

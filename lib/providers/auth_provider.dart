@@ -4,6 +4,7 @@ import '../core/network/api_error_helper.dart';
 import '../core/network/api_exception.dart';
 import '../core/network/auth_event_bus.dart';
 import '../features/auth/data/auth_repository.dart';
+import '../features/auth/data/auth_service.dart';
 import '../features/auth/models/auth_session.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -92,6 +93,18 @@ class AuthProvider extends ChangeNotifier {
       _session = await _repository.loginCustomer(
           identifier: identifier, password: password);
     });
+  }
+
+  Future<TelegramAuthInitResult> initTelegramLogin() =>
+      _repository.initTelegramLogin();
+
+  Future<bool> checkTelegramLogin(String loginToken) async {
+    final completed = await _repository.pollAndCompleteTelegramLogin(loginToken);
+    if (completed == null) return false;
+    _session = completed;
+    _error = null;
+    notifyListeners();
+    return true;
   }
 
   Future<void> logout() async {

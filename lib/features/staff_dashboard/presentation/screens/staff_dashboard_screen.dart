@@ -305,6 +305,9 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
         'Proofs', Icons.fact_check, AppRoutes.staffPaymentProofs, Colors.pink,
         permission: 'loan.payment.approve_proof'),
     _QuickAction(
+        'News Feed', Icons.dynamic_feed, AppRoutes.staffFeed, Colors.deepPurple,
+        permission: 'loan.feed.view'),
+    _QuickAction(
         'Visits', Icons.location_on, AppRoutes.staffVisitCreate, Colors.orange),
     _QuickAction('GPS', Icons.map, AppRoutes.staffGps, Colors.teal,
         permission: 'loan.location.view'),

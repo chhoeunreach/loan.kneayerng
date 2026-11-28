@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../features/auth/models/auth_session.dart';
 import '../../features/auth/presentation/screens/customer_login_screen.dart';
 import '../../features/auth/presentation/screens/login_type_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
@@ -29,6 +30,8 @@ import '../../features/chat/presentation/screens/customer_chat_inbox_screen.dart
 import '../../features/chat/presentation/screens/staff_chat_inbox_screen.dart';
 import '../../features/chat/domain/models/chat_channel.dart';
 import '../../features/notifications/presentation/screens/notification_inbox_screen.dart';
+import '../../features/feed/presentation/screens/public_feed_screen.dart';
+import '../../features/feed/presentation/screens/staff_feed_manage_screen.dart';
 import '../../features/staff/presentation/screens/staff_payment_proofs_screen.dart';
 import '../../shared/presentation/screens/gps_tracking_screen.dart';
 import '../../features/settings/presentation/screens/server_settings_screen.dart';
@@ -58,6 +61,7 @@ class AppRoutes {
   static const staffChatDetail = '/staff/chats/:id';
   static const staffNotifications = '/staff/notifications';
   static const staffPaymentProofs = '/staff/payment-proofs';
+  static const staffFeed = '/staff/feed';
   static const staffSettings = '/staff/settings';
 
   // Customer
@@ -73,44 +77,57 @@ class AppRoutes {
   static const customerProfile = '/customer/profile';
   static const customerSettings = '/customer/settings';
 
-  // Shared
+  // Shared / Public
+  static const publicFeed = '/feed';
   static const idCardScan = '/id-card-scan';
   static const offlineSync = '/offline-sync';
   static const settings = '/settings';
+}
+
+String? resolveAppRedirect({
+  required bool initializing,
+  required AuthSession? session,
+  required String matchedLocation,
+}) {
+  final isSplash = matchedLocation == AppRoutes.splash;
+  final isPublicFeed = matchedLocation == AppRoutes.publicFeed;
+  final isAuthFlow = matchedLocation == AppRoutes.loginType ||
+      matchedLocation == AppRoutes.staffLogin ||
+      matchedLocation == AppRoutes.customerLogin;
+  final isSettings = matchedLocation == AppRoutes.settings;
+
+  if (initializing) {
+    return isSplash ? null : AppRoutes.splash;
+  }
+
+  if (session == null) {
+    if (isSplash) return AppRoutes.publicFeed;
+    return isPublicFeed || isAuthFlow || isSettings
+        ? null
+        : AppRoutes.customerLogin;
+  }
+
+  final isInStaff = matchedLocation.startsWith('/staff');
+  final isInCustomer = matchedLocation.startsWith('/customer');
+
+  if (session.userType == 'staff') {
+    if (isInCustomer) return AppRoutes.staffDashboard;
+    return isAuthFlow || isSplash ? AppRoutes.staffDashboard : null;
+  } else {
+    if (isInStaff) return AppRoutes.customerHome;
+    return isAuthFlow || isSplash ? AppRoutes.customerHome : null;
+  }
 }
 
 GoRouter createRouter(AuthProvider auth) {
   return GoRouter(
     initialLocation: AppRoutes.splash,
     refreshListenable: auth,
-    redirect: (context, state) {
-      final isSplash = state.matchedLocation == AppRoutes.splash;
-      final isAuthFlow = state.matchedLocation == AppRoutes.loginType ||
-          state.matchedLocation == AppRoutes.staffLogin ||
-          state.matchedLocation == AppRoutes.customerLogin;
-      final isSettings = state.matchedLocation == AppRoutes.settings;
-
-      if (auth.initializing) {
-        return isSplash ? null : AppRoutes.splash;
-      }
-
-      final session = auth.session;
-      if (session == null) {
-        if (isSplash) return AppRoutes.customerLogin;
-        return isAuthFlow || isSettings ? null : AppRoutes.customerLogin;
-      }
-
-      final isInStaff = state.matchedLocation.startsWith('/staff');
-      final isInCustomer = state.matchedLocation.startsWith('/customer');
-
-      if (session.userType == 'staff') {
-        if (isInCustomer) return AppRoutes.staffDashboard;
-        return isAuthFlow || isSplash ? AppRoutes.staffDashboard : null;
-      } else {
-        if (isInStaff) return AppRoutes.customerHome;
-        return isAuthFlow || isSplash ? AppRoutes.customerHome : null;
-      }
-    },
+    redirect: (context, state) => resolveAppRedirect(
+      initializing: auth.initializing,
+      session: auth.session,
+      matchedLocation: state.matchedLocation,
+    ),
     routes: [
       GoRoute(path: AppRoutes.splash, builder: (_, __) => const SplashScreen()),
       GoRoute(
@@ -189,6 +206,9 @@ GoRouter createRouter(AuthProvider auth) {
       GoRoute(
           path: AppRoutes.staffPaymentProofs,
           builder: (_, __) => const StaffPaymentProofsScreen()),
+      GoRoute(
+          path: AppRoutes.staffFeed,
+          builder: (_, __) => const StaffFeedManageScreen()),
       GoRoute(
           path: AppRoutes.staffChats,
           builder: (_, __) => const StaffChatInboxScreen()),
@@ -269,7 +289,10 @@ GoRouter createRouter(AuthProvider auth) {
           path: AppRoutes.customerSettings,
           builder: (_, __) => const ServerSettingsScreen()),
 
-      // Shared
+      // Shared / Public
+      GoRoute(
+          path: AppRoutes.publicFeed,
+          builder: (_, __) => const PublicFeedScreen()),
       GoRoute(
           path: AppRoutes.idCardScan,
           builder: (_, __) => const IdCardScanScreen()),
