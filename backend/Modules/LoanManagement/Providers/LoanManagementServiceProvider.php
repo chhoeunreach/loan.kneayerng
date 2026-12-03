@@ -66,11 +66,12 @@ class LoanManagementServiceProvider extends ServiceProvider
 
         config([
             'database.connections.mysql_feed' => array_merge($base, [
-                'host' => env('DB_FEED_HOST', $base['host'] ?? '127.0.0.1'),
-                'port' => env('DB_FEED_PORT', $base['port'] ?? '3306'),
-                'database' => env('DB_FEED_DATABASE', $base['database'] ?? 'forge'),
-                'username' => env('DB_FEED_USERNAME', $base['username'] ?? 'root'),
-                'password' => env('DB_FEED_PASSWORD', $base['password'] ?? ''),
+                'host' => env('DB_FEED_HOST') ?: ($base['host'] ?? '127.0.0.1'),
+                'port' => env('DB_FEED_PORT') ?: ($base['port'] ?? '3306'),
+                'database' => env('DB_FEED_DATABASE') ?: 'social',
+                'username' => env('DB_FEED_USERNAME') ?: ($base['username'] ?? 'root'),
+                'password' => env('DB_FEED_PASSWORD') ?: ($base['password'] ?? ''),
+                'unix_socket' => env('DB_FEED_SOCKET') ?: ($base['unix_socket'] ?? ''),
             ]),
         ]);
     }

@@ -3,12 +3,20 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../features/feed/data/feed_repository.dart';
+import '../features/feed/data/local_playlist_repository.dart';
 import '../features/feed/domain/models/feed_post_model.dart';
+import '../features/feed/domain/models/social_playlist_model.dart';
 
 class FeedProvider extends ChangeNotifier {
-  FeedProvider(this._repo);
+  FeedProvider(this._repo, {LocalPlaylistRepository? playlistRepo})
+      : _playlistRepo = playlistRepo ?? LocalPlaylistRepository();
 
-  final FeedRepository _repo;
+  FeedRepository _repo;
+  final LocalPlaylistRepository _playlistRepo;
+
+  void updateRepository(FeedRepository repo) {
+    _repo = repo;
+  }
 
   bool loading = false;
   bool loadingMore = false;
@@ -17,6 +25,9 @@ class FeedProvider extends ChangeNotifier {
   int? _nextCursor;
   bool hasMore = false;
   List<FeedPostModel> posts = const [];
+  bool playlistsLoading = false;
+  String? playlistsError;
+  List<SocialPlaylistModel> playlists = const [];
 
   Future<void> initAndRefresh({int? locationId}) async {
     if (posts.isEmpty) {
@@ -142,18 +153,21 @@ class FeedProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> createCustomerPost({
+  Future<FeedPostModel> createCustomerPost({
     required String title,
     String? content,
+    Map<String, String>? installmentAmounts,
     File? mediaFile,
   }) async {
     final created = await _repo.createCustomerPost(
       title: title,
       content: content,
+      installmentAmounts: installmentAmounts,
       mediaFile: mediaFile,
     );
     posts = [created, ...posts];
     notifyListeners();
+    return created;
   }
 
   Future<void> deleteCustomerPost(int postId) async {
@@ -208,4 +222,104 @@ class FeedProvider extends ChangeNotifier {
       );
 
   void recordView(int postId) => _repo.recordView(postId);
+
+  String? _lastAuthKey;
+  bool _hasSyncedAuth = false;
+
+  /// Clears author-only pending posts on logout and refreshes personal visibility on login changes.
+  void syncAuthSession({String? authKey}) {
+    if (!_hasSyncedAuth) {
+      _hasSyncedAuth = true;
+      _lastAuthKey = authKey;
+      return;
+    }
+    if (_lastAuthKey == authKey) return;
+    _lastAuthKey = authKey;
+
+    if (authKey == null) {
+      final filtered = posts.where((p) => p.isPublished).toList();
+      if (filtered.length != posts.length) {
+        posts = filtered;
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (posts.isNotEmpty) {
+      refresh();
+    }
+  }
+
+  Future<void> loadPlaylists() async {
+    playlistsLoading = true;
+    playlistsError = null;
+    notifyListeners();
+    try {
+      playlists = await _playlistRepo.loadPlaylists();
+    } catch (e) {
+      playlistsError = e.toString();
+    } finally {
+      playlistsLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SocialPlaylistModel> getPlaylistDetail(int playlistId) async {
+    playlists = await _playlistRepo.incrementViews(playlistId);
+    notifyListeners();
+    return playlists.firstWhere(
+      (p) => p.id == playlistId,
+      orElse: () => SocialPlaylistModel(id: playlistId, title: ''),
+    );
+  }
+
+  Future<ResolvedVideoPreview> resolveVideoLink(
+    String sourceUrl, {
+    String? title,
+  }) =>
+      _playlistRepo.resolveVideoLink(sourceUrl, customTitle: title);
+
+  Future<SocialPlaylistModel> createPlaylist({
+    required String title,
+    String? description,
+    String? sourceUrl,
+    String? videoTitle,
+    String ownerName = 'Local Device',
+  }) async {
+    playlists = await _playlistRepo.createPlaylist(
+      title: title,
+      description: description,
+      sourceUrl: sourceUrl,
+      videoTitle: videoTitle,
+      ownerName: ownerName,
+    );
+    notifyListeners();
+    return playlists.first;
+  }
+
+  Future<SocialPlaylistItemModel> addVideoToPlaylist(
+    int playlistId, {
+    required String sourceUrl,
+    String? title,
+  }) async {
+    playlists = await _playlistRepo.addVideoToPlaylist(
+      playlistId,
+      sourceUrl: sourceUrl,
+      title: title,
+    );
+    notifyListeners();
+    final updated = playlists.firstWhere((p) => p.id == playlistId);
+    return updated.items.last;
+  }
+
+  Future<void> removeVideoFromPlaylist(int playlistId, int itemId) async {
+    playlists =
+        await _playlistRepo.removeVideoFromPlaylist(playlistId, itemId);
+    notifyListeners();
+  }
+
+  Future<void> deletePlaylist(int playlistId) async {
+    playlists = await _playlistRepo.deletePlaylist(playlistId);
+    notifyListeners();
+  }
 }

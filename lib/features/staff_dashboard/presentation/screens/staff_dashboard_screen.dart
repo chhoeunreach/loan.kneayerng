@@ -272,18 +272,23 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
             unselectedItemColor: const Color(0xFF667085),
             showUnselectedLabels: true,
             onTap: (index) {
-              if (index == 1) context.push(AppRoutes.staffLoans);
-              if (index == 2) context.push(AppRoutes.staffCalculate);
-              if (index == 3) context.push(AppRoutes.staffChats);
+              if (index == 1) context.go(AppRoutes.publicFeed);
+              if (index == 2) context.push(AppRoutes.staffLoans);
+              if (index == 3) context.push(AppRoutes.staffCalculate);
+              if (index == 4) context.push(AppRoutes.staffChats);
             },
-            items: const [
-              BottomNavigationBarItem(
+            items: [
+              const BottomNavigationBarItem(
                   icon: Icon(Icons.home_rounded), label: 'Home'),
               BottomNavigationBarItem(
+                  icon: const Icon(Icons.dynamic_feed),
+                  label: t.t('socialNavLabel')),
+              const BottomNavigationBarItem(
                   icon: Icon(Icons.assignment), label: 'Loans'),
-              BottomNavigationBarItem(
+              const BottomNavigationBarItem(
                   icon: Icon(Icons.calculate), label: 'Calculate'),
-              BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'Chat'),
+              const BottomNavigationBarItem(
+                  icon: Icon(Icons.chat), label: 'Chat'),
             ],
           ),
         ),
@@ -304,6 +309,8 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
     _QuickAction(
         'Proofs', Icons.fact_check, AppRoutes.staffPaymentProofs, Colors.pink,
         permission: 'loan.payment.approve_proof'),
+    _QuickAction(
+        'Social', Icons.public_rounded, AppRoutes.publicFeed, Color(0xFF1877F2)),
     _QuickAction(
         'News Feed', Icons.dynamic_feed, AppRoutes.staffFeed, Colors.deepPurple,
         permission: 'loan.feed.view'),

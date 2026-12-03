@@ -28,6 +28,19 @@ class FeedRepository {
   static const _cacheBoxName = 'public_feed_cache';
   static const _cacheKey = 'latest_posts';
 
+  String _socialUrl(String path) => _client.resolvePublicUrl('/api/social$path');
+
+  Future<({bool postingEnabled, bool installmentsEnabled})>
+      getCustomerPostingSettings() async {
+    final res = await _client.get<dynamic>(_socialUrl('/health'));
+    final data = parseMap(parseMap(res.data)['data']);
+    return (
+      postingEnabled: data['customer_posting_enabled'] == null ||
+          parseBool(data['customer_posting_enabled']),
+      installmentsEnabled: parseBool(data['customer_installment_posting_enabled']),
+    );
+  }
+
   Future<List<FeedPostModel>> loadCachedFeed() async {
     try {
       final box = await Hive.openBox<dynamic>(_cacheBoxName);
@@ -46,8 +59,9 @@ class FeedRepository {
   Future<void> _saveCachedFeed(List<FeedPostModel> items) async {
     try {
       final box = await Hive.openBox<dynamic>(_cacheBoxName);
-      final encoded =
-          jsonEncode(items.take(20).map((e) => e.toJson()).toList());
+      final encoded = jsonEncode(
+        items.where((e) => e.isPublished).take(20).map((e) => e.toJson()).toList(),
+      );
       await box.put(_cacheKey, encoded);
     } catch (_) {}
   }
@@ -59,7 +73,7 @@ class FeedRepository {
     int limit = 15,
   }) async {
     final res = await _client.get<dynamic>(
-      '/public/feed',
+      _socialUrl('/public/feed'),
       queryParameters: {
         if (locationId != null && locationId > 0) 'location_id': locationId,
         if (postType != null && postType.isNotEmpty && postType != 'all')
@@ -96,14 +110,14 @@ class FeedRepository {
 
   Future<void> recordView(int postId) async {
     try {
-      await _client.post<dynamic>('/public/feed/$postId/view');
+      await _client.post<dynamic>(_socialUrl('/public/feed/$postId/view'));
     } catch (_) {}
   }
 
   Future<List<FeedCommentModel>> getComments(int postId,
       {int? parentId}) async {
     final res = await _client.get<dynamic>(
-      '/public/feed/$postId/comments',
+      _socialUrl('/public/feed/$postId/comments'),
       queryParameters: {
         if (parentId != null && parentId > 0) 'parent_id': parentId,
       },
@@ -121,7 +135,7 @@ class FeedRepository {
   Future<Map<String, dynamic>> toggleReaction(
       int postId, String reactionType) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/$postId/like',
+      _socialUrl('/posts/$postId/like'),
       data: {'reaction_type': reactionType},
     );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
@@ -132,7 +146,9 @@ class FeedRepository {
   }
 
   Future<bool> toggleBookmark(int postId) async {
-    final res = await _client.post<dynamic>('/customer/feed/$postId/bookmark');
+    final res = await _client.post<dynamic>(
+      _socialUrl('/posts/$postId/bookmark'),
+    );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to bookmark' : api.message;
@@ -142,7 +158,7 @@ class FeedRepository {
 
   Future<FeedPostModel> sharePost(int postId, {String? caption}) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/$postId/share',
+      _socialUrl('/posts/$postId/share'),
       data: {
         if (caption != null && caption.trim().isNotEmpty)
           'caption': caption.trim(),
@@ -161,7 +177,7 @@ class FeedRepository {
     int? parentCommentId,
   }) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/$postId/comments',
+      _socialUrl('/posts/$postId/comments'),
       data: {
         'content': content.trim(),
         if (parentCommentId != null) 'parent_comment_id': parentCommentId,
@@ -179,7 +195,7 @@ class FeedRepository {
     required int targetId,
   }) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/follow',
+      _socialUrl('/posts/follow'),
       data: {'target_type': targetType, 'target_id': targetId},
     );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
@@ -196,7 +212,7 @@ class FeedRepository {
     String? details,
   }) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/report',
+      _socialUrl('/posts/report'),
       data: {
         'target_type': targetType,
         'target_id': targetId,
@@ -216,7 +232,7 @@ class FeedRepository {
     required int blockedId,
   }) async {
     final res = await _client.post<dynamic>(
-      '/customer/feed/block',
+      _socialUrl('/posts/block'),
       data: {'blocked_type': blockedType, 'blocked_id': blockedId},
     );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
@@ -229,6 +245,7 @@ class FeedRepository {
     required String title,
     String? content,
     String postType = 'photo',
+    Map<String, String>? installmentAmounts,
     File? mediaFile,
   }) async {
     final uploadedUrl = mediaFile == null
@@ -241,7 +258,8 @@ class FeedRepository {
         'title': title.trim(),
         if (content != null && content.trim().isNotEmpty)
           'content': content.trim(),
-        'post_type': postType,
+        'post_type': installmentAmounts == null ? postType : 'installment',
+        if (installmentAmounts != null) ...installmentAmounts,
         'file': await MultipartFile.fromFile(mediaFile.path),
       });
     } else {
@@ -249,12 +267,16 @@ class FeedRepository {
         'title': title.trim(),
         if (content != null && content.trim().isNotEmpty)
           'content': content.trim(),
-        'post_type': postType,
+        'post_type': installmentAmounts == null ? postType : 'installment',
+        if (installmentAmounts != null) ...installmentAmounts,
         if (uploadedUrl != null) 'media_urls': [uploadedUrl],
       };
     }
 
-    final res = await _client.post<dynamic>('/customer/feed', data: body);
+    final res = await _client.post<dynamic>(
+      _socialUrl('/posts'),
+      data: body,
+    );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to publish post' : api.message;
@@ -263,7 +285,9 @@ class FeedRepository {
   }
 
   Future<void> deleteCustomerPost(int postId) async {
-    final res = await _client.delete<dynamic>('/customer/feed/$postId');
+    final res = await _client.delete<dynamic>(
+      _socialUrl('/posts/$postId'),
+    );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to delete post' : api.message;
@@ -273,7 +297,7 @@ class FeedRepository {
   // Staff endpoints
   Future<List<FeedPostModel>> getStaffPosts({int? locationId}) async {
     final res = await _client.get<dynamic>(
-      '/feed',
+      _socialUrl('/feed'),
       queryParameters: {
         if (locationId != null && locationId > 0) 'location_id': locationId,
       },
@@ -295,6 +319,7 @@ class FeedRepository {
     int? locationId,
     double? price,
     double? estimatedMonthlyPayment,
+    Map<String, String>? installmentAmounts,
     String ctaType = 'chat',
     String? ctaPhone,
     bool isPinned = false,
@@ -316,6 +341,7 @@ class FeedRepository {
         if (price != null) 'price': price,
         if (estimatedMonthlyPayment != null)
           'estimated_monthly_payment': estimatedMonthlyPayment,
+        if (installmentAmounts != null) ...installmentAmounts,
         'cta_type': ctaType,
         if (ctaPhone != null && ctaPhone.trim().isNotEmpty)
           'cta_phone': ctaPhone.trim(),
@@ -333,6 +359,7 @@ class FeedRepository {
         if (price != null) 'price': price,
         if (estimatedMonthlyPayment != null)
           'estimated_monthly_payment': estimatedMonthlyPayment,
+        if (installmentAmounts != null) ...installmentAmounts,
         'cta_type': ctaType,
         if (ctaPhone != null && ctaPhone.trim().isNotEmpty)
           'cta_phone': ctaPhone.trim(),
@@ -342,7 +369,7 @@ class FeedRepository {
       };
     }
 
-    final res = await _client.post<dynamic>('/feed', data: body);
+    final res = await _client.post<dynamic>(_socialUrl('/feed'), data: body);
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to create post' : api.message;
@@ -351,15 +378,33 @@ class FeedRepository {
   }
 
   Future<void> deleteStaffPost(int postId) async {
-    final res = await _client.delete<dynamic>('/feed/$postId');
+    final res = await _client.delete<dynamic>(_socialUrl('/feed/$postId'));
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to delete post' : api.message;
     }
   }
 
+  Future<FeedPostModel> approveStaffPost(int postId) async {
+    final res = await _client.post<dynamic>(_socialUrl('/feed/$postId/approve'));
+    final api = ApiResponseModel.fromJson(parseMap(res.data));
+    if (!api.success) {
+      throw api.message.isEmpty ? 'Failed to approve post' : api.message;
+    }
+    return FeedPostModel.fromJson(_normalizePostMap(parseMap(api.data)));
+  }
+
+  Future<FeedPostModel> rejectStaffPost(int postId) async {
+    final res = await _client.post<dynamic>(_socialUrl('/feed/$postId/reject'));
+    final api = ApiResponseModel.fromJson(parseMap(res.data));
+    if (!api.success) {
+      throw api.message.isEmpty ? 'Failed to reject post' : api.message;
+    }
+    return FeedPostModel.fromJson(_normalizePostMap(parseMap(api.data)));
+  }
+
   Future<List<Map<String, dynamic>>> getReports() async {
-    final res = await _client.get<dynamic>('/feed/reports');
+    final res = await _client.get<dynamic>(_socialUrl('/feed/reports'));
     final api = ApiResponseModel.fromJson(parseMap(res.data));
     if (!api.success) {
       throw api.message.isEmpty ? 'Failed to load reports' : api.message;
@@ -369,7 +414,7 @@ class FeedRepository {
 
   Future<void> resolveReport(int reportId, String action) async {
     final res = await _client.post<dynamic>(
-      '/feed/reports/$reportId/resolve',
+      _socialUrl('/feed/reports/$reportId/resolve'),
       data: {'action': action},
     );
     final api = ApiResponseModel.fromJson(parseMap(res.data));
@@ -389,9 +434,9 @@ class FeedRepository {
           : lower == 'png'
               ? 'image/png'
               : 'image/jpeg';
-      final prefix = isCustomer ? '/customer/feed' : '/feed';
+      final prefix = isCustomer ? '/posts' : '/feed';
       final res = await _client.post<dynamic>(
-        '$prefix/presign-upload',
+        _socialUrl('$prefix/presign-upload'),
         data: {'extension': ext, 'mime_type': mime},
       );
       final api = ApiResponseModel.fromJson(parseMap(res.data));

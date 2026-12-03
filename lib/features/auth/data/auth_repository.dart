@@ -212,6 +212,51 @@ class AuthRepository {
     return session;
   }
 
+  Future<AuthSession> registerCustomer({
+    required String name,
+    required String phone,
+    required String password,
+    String? email,
+  }) async {
+    final response = await _service.customerRegister(
+      name: name,
+      phone: phone,
+      password: password,
+      email: email,
+    );
+
+    if (!response.success) {
+      throw ApiException(
+        message: response.message.isEmpty
+            ? 'Registration failed'
+            : response.message,
+        statusCode: 422,
+      );
+    }
+
+    final token = response.token;
+    if (token.isEmpty) {
+      throw ApiException(
+          message: 'Registration response missing token', statusCode: 500);
+    }
+
+    await _storage.write(key: StorageKeys.token, value: token);
+    await _storage.write(
+        key: StorageKeys.userType, value: UserType.customer.value);
+
+    var user = response.profile;
+    user ??= await fetchCustomerProfile();
+
+    final session = AuthSession(
+      token: token,
+      userType: UserType.customer.value,
+      user: user,
+      permissions: const [],
+    );
+    await persistSession(session);
+    return session;
+  }
+
   Future<TelegramAuthInitResult> initTelegramLogin() =>
       _service.initTelegramAuth();
 

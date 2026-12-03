@@ -27,6 +27,7 @@ import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/customer_providers.dart';
 import 'providers/feed_provider.dart';
+import 'providers/locale_provider.dart';
 import 'providers/location_request_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/server_provider.dart';
@@ -66,6 +67,8 @@ class _Bootstrap extends StatelessWidget {
           update: (_, server, storage, authEvents, __) {
             final interceptor = AuthInterceptor(
               readToken: () async => await storage.read(key: StorageKeys.token),
+              readUserType: () async =>
+                  await storage.read(key: StorageKeys.userType),
               onUnauthorized: () async =>
                   await authEvents.onUnauthorized?.call(),
             );
@@ -112,6 +115,11 @@ class _Bootstrap extends StatelessWidget {
         ),
         ProxyProvider<DioClient, FeedRepository>(
           update: (_, dio, __) => FeedRepository(dio),
+        ),
+        ChangeNotifierProvider<LocaleProvider>(
+          create: (context) => LocaleProvider(
+            storage: context.read<SecureStorageService>(),
+          )..init(),
         ),
         ChangeNotifierProxyProvider2<AuthRepository, SecureStorageService,
             AuthProvider>(
@@ -203,9 +211,18 @@ class _Bootstrap extends StatelessWidget {
               context.read<LocationRequestRepository>()),
           update: (_, repo, prev) => prev ?? LocationRequestProvider(repo),
         ),
-        ChangeNotifierProxyProvider<FeedRepository, FeedProvider>(
+        ChangeNotifierProxyProvider2<FeedRepository, AuthProvider, FeedProvider>(
           create: (context) => FeedProvider(context.read<FeedRepository>()),
-          update: (_, repo, prev) => prev ?? FeedProvider(repo),
+          update: (_, repo, auth, prev) {
+            final provider =
+                (prev ?? FeedProvider(repo))..updateRepository(repo);
+            provider.syncAuthSession(
+              authKey: auth.isAuthenticated
+                  ? '${auth.actorType}:${auth.session?.user.id ?? 0}'
+                  : null,
+            );
+            return provider;
+          },
         ),
         ProxyProvider<AuthProvider, GoRouter>(
           update: (_, auth, __) => createRouter(auth),

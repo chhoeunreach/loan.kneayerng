@@ -8,6 +8,7 @@ class StorageKeys {
   static const businessId = 'auth_business_id';
   static const selectedLocationId = 'auth_selected_location_id';
   static const customBaseUrl = 'settings_custom_base_url';
+  static const appLocale = 'settings_app_locale';
 }
 
 enum UserType {

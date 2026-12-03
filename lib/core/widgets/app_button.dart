@@ -9,6 +9,7 @@ class AppButton extends StatelessWidget {
   final Color? color;
   final Color? textColor;
   final bool isOutlined;
+  final IconData? icon;
 
   const AppButton({
     super.key,
@@ -18,6 +19,7 @@ class AppButton extends StatelessWidget {
     this.color,
     this.textColor,
     this.isOutlined = false,
+    this.icon,
   });
 
   @override
@@ -47,21 +49,34 @@ class AppButton extends StatelessWidget {
   }
 
   Widget _buildChild() {
+    final foreground = textColor ??
+        (isOutlined ? (color ?? AppColors.primary) : Colors.white);
     if (isLoading) {
-      return const SizedBox(
+      return SizedBox(
         height: 20,
         width: 20,
-        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+        child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
       );
     }
-    return Text(
+    final label = Text(
       text,
       style: TextStyle(
         fontSize: 16,
         fontWeight: FontWeight.w700,
-        color: textColor ??
-            (isOutlined ? (color ?? AppColors.primary) : Colors.white),
+        color: foreground,
       ),
+    );
+    if (icon == null) {
+      return label;
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon, size: 18, color: foreground),
+        const SizedBox(width: 8),
+        label,
+      ],
     );
   }
 }

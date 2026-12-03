@@ -8,11 +8,14 @@ typedef TokenReader = FutureOr<String?> Function();
 class AuthInterceptor extends QueuedInterceptorsWrapper {
   AuthInterceptor({
     required TokenReader readToken,
+    TokenReader? readUserType,
     required OnUnauthorized onUnauthorized,
   })  : _readToken = readToken,
+        _readUserType = readUserType,
         _onUnauthorized = onUnauthorized;
 
   final TokenReader _readToken;
+  final TokenReader? _readUserType;
   final OnUnauthorized _onUnauthorized;
 
   @override
@@ -24,6 +27,10 @@ class AuthInterceptor extends QueuedInterceptorsWrapper {
         options.headers['Authorization'] = token;
       } else {
         options.headers['Authorization'] = 'Bearer $token';
+      }
+      final userType = await _readUserType?.call();
+      if (userType != null && userType.isNotEmpty) {
+        options.headers['X-Social-Actor'] = userType;
       }
     }
     handler.next(options);

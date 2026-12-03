@@ -95,4 +95,25 @@ class AuthService {
     final json = parseMap(res.data);
     return AuthResponseModel.fromJson(json, userType: 'customer');
   }
+
+  Future<AuthResponseModel> customerRegister({
+    required String name,
+    required String phone,
+    required String password,
+    String? email,
+  }) async {
+    final res = await _client.post<dynamic>(
+      '/customer/register',
+      data: {
+        'name': name.trim(),
+        'phone': phone.trim(),
+        'password': password,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        'device_name': 'flutter-app',
+      },
+      options: Options(headers: {'Content-Type': 'application/json'}),
+    );
+    final json = parseMap(res.data);
+    return AuthResponseModel.fromJson(json, userType: 'customer');
+  }
 }

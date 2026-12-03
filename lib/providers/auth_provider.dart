@@ -27,6 +27,8 @@ class AuthProvider extends ChangeNotifier {
   String? _error;
 
   AuthSession? get session => _session;
+  bool get isAuthenticated => _session != null && _session!.token.isNotEmpty;
+  String get actorType => (_session?.isStaff ?? false) ? 'staff' : 'customer';
   bool get initializing => _initializing;
   bool get loading => _loading;
   String? get error => _error;
@@ -92,6 +94,22 @@ class AuthProvider extends ChangeNotifier {
     await _run(() async {
       _session = await _repository.loginCustomer(
           identifier: identifier, password: password);
+    });
+  }
+
+  Future<void> registerCustomer({
+    required String name,
+    required String phone,
+    required String password,
+    String? email,
+  }) async {
+    await _run(() async {
+      _session = await _repository.registerCustomer(
+        name: name,
+        phone: phone,
+        password: password,
+        email: email,
+      );
     });
   }
 

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../features/auth/models/auth_session.dart';
 import '../../features/auth/presentation/screens/customer_login_screen.dart';
+import '../../features/auth/presentation/screens/customer_register_screen.dart';
 import '../../features/auth/presentation/screens/login_type_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
 import '../../features/auth/presentation/screens/staff_login_screen.dart';
@@ -41,6 +42,7 @@ class AppRoutes {
   static const loginType = '/login-type';
   static const staffLogin = '/staff/login';
   static const customerLogin = '/customer/login';
+  static const customerRegister = '/customer/register';
 
   // Staff
   static const staffDashboard = '/staff/dashboard';
@@ -93,7 +95,8 @@ String? resolveAppRedirect({
   final isPublicFeed = matchedLocation == AppRoutes.publicFeed;
   final isAuthFlow = matchedLocation == AppRoutes.loginType ||
       matchedLocation == AppRoutes.staffLogin ||
-      matchedLocation == AppRoutes.customerLogin;
+      matchedLocation == AppRoutes.customerLogin ||
+      matchedLocation == AppRoutes.customerRegister;
   final isSettings = matchedLocation == AppRoutes.settings;
 
   if (initializing) {
@@ -139,6 +142,9 @@ GoRouter createRouter(AuthProvider auth) {
       GoRoute(
           path: AppRoutes.customerLogin,
           builder: (_, __) => const CustomerLoginScreen()),
+      GoRoute(
+          path: AppRoutes.customerRegister,
+          builder: (_, __) => const CustomerRegisterScreen()),
 
       // Staff
       GoRoute(

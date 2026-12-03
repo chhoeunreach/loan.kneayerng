@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'core/lang/app_localizations.dart';
 import 'core/theme/app_theme.dart';
+import 'providers/locale_provider.dart';
 
 class KneaYerngLoanApp extends StatelessWidget {
   const KneaYerngLoanApp({super.key});
@@ -12,15 +13,17 @@ class KneaYerngLoanApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final router = context.watch<GoRouter>();
+    final locale = context.watch<LocaleProvider>().locale;
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'KNEAYERNG LOAN',
       theme: AppTheme.light(),
       routerConfig: router,
+      locale: locale,
       supportedLocales: const [
-        AppLocale.en,
         AppLocale.km,
+        AppLocale.en,
       ],
       localizationsDelegates: const [
         AppLocalizations.delegate,

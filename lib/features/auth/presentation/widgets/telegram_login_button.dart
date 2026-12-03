@@ -15,10 +15,14 @@ class TelegramLoginButton extends StatefulWidget {
     super.key,
     this.label = 'Continue with Telegram',
     this.compact = false,
+    this.returnToOrigin = false,
+    this.onVerified,
   });
 
   final String label;
   final bool compact;
+  final bool returnToOrigin;
+  final VoidCallback? onVerified;
 
   @override
   State<TelegramLoginButton> createState() => _TelegramLoginButtonState();
@@ -51,7 +55,13 @@ class _TelegramLoginButtonState extends State<TelegramLoginButton> {
       if (!mounted) return;
       if (verified == true) {
         AppSnackBar.showSuccess(context, 'Signed in with Telegram');
-        context.go(AppRoutes.customerHome);
+        if (widget.onVerified != null) {
+          widget.onVerified!();
+        } else if (widget.returnToOrigin) {
+          Navigator.of(context).pop(true);
+        } else {
+          context.go(AppRoutes.customerHome);
+        }
       }
     } catch (e) {
       if (mounted) {

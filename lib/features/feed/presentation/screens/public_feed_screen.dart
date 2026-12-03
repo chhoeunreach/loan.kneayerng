@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/lang/app_localizations.dart';
 import '../../../../core/network/api_error_helper.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/app_formatters.dart';
@@ -17,10 +18,15 @@ import '../../../../core/widgets/auth_network_image.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/chat_provider.dart';
 import '../../../../providers/feed_provider.dart';
+import '../../../../providers/locale_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
-import '../../../auth/presentation/widgets/telegram_login_button.dart';
 import '../../../chat/domain/models/chat_channel.dart';
+import '../../data/feed_repository.dart';
 import '../../domain/models/feed_post_model.dart';
+import '../widgets/installment_plan_card.dart';
+import '../widgets/installment_post_fields.dart';
+import '../widgets/social_auth_gate.dart';
+import '../widgets/video_playlists_view.dart';
 
 class PublicFeedScreen extends StatefulWidget {
   const PublicFeedScreen({super.key});
@@ -31,14 +37,16 @@ class PublicFeedScreen extends StatefulWidget {
 
 class _PublicFeedScreenState extends State<PublicFeedScreen> {
   final _scrollController = ScrollController();
+  int _activeSection = 0; // 0 = Feed, 1 = Videos & Playlists
+  bool _openingPostSheet = false;
 
   static const _filters = <(String, String)>[
-    ('all', 'All'),
-    ('product_promo', 'Promotions'),
-    ('photo', 'Photos'),
-    ('video', 'Videos'),
-    ('announcement', 'News'),
-    ('tips', 'Tips'),
+    ('all', 'filterAll'),
+    ('product_promo', 'filterPromotions'),
+    ('photo', 'filterPhotos'),
+    ('video', 'filterVideos'),
+    ('announcement', 'filterAnnouncements'),
+    ('tips', 'filterTips'),
   ];
 
   @override
@@ -63,6 +71,43 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
   }
 
   Future<void> _openCreatePostSheet() async {
+    if (_openingPostSheet) return;
+    _openingPostSheet = true;
+    try {
+      await _showCreatePostSheet();
+    } finally {
+      _openingPostSheet = false;
+    }
+  }
+
+  Future<void> _showCreatePostSheet() async {
+    final t = AppLocalizations.of(context);
+    final allowed = await SocialAuthGate.guard(
+      context,
+      actionLabel: t.t('createPostTitle'),
+    );
+    if (!allowed || !mounted) return;
+
+    var canPostInstallments = false;
+    if (context.read<AuthProvider>().session?.isCustomer == true) {
+      try {
+        final settings = await context
+            .read<FeedRepository>()
+            .getCustomerPostingSettings();
+        if (!mounted) return;
+        if (!settings.postingEnabled) {
+          AppSnackBar.showError(context, t.t('customerPostingDisabled'));
+          return;
+        }
+        canPostInstallments = settings.installmentsEnabled;
+      } catch (_) {
+        // Older servers can still accept regular posts.
+      }
+    }
+
+    if (!mounted) return;
+    final installmentValues = <String, String>{};
+    var isInstallment = false;
     final titleCtrl = TextEditingController();
     final contentCtrl = TextEditingController();
     final picker = ImagePicker();
@@ -85,27 +130,55 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Create Post',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                Text(
+                  t.t('createPostTitle'),
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
+                if (canPostInstallments) ...[
+                  DropdownButtonFormField<bool>(
+                    initialValue: false,
+                    items: [
+                      DropdownMenuItem(
+                        value: false,
+                        child: Text(t.t('regularPost')),
+                      ),
+                      DropdownMenuItem(
+                        value: true,
+                        child: Text(t.t('installmentPost')),
+                      ),
+                    ],
+                    onChanged: (value) =>
+                        setModalState(() => isInstallment = value == true),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 TextField(
                   controller: titleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Title / Headline',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: t.t('postTitleLabel'),
+                    hintText: t.t('postTitleHint'),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: contentCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: "What's on your mind?",
-                    border: OutlineInputBorder(),
+                if (isInstallment)
+                  InstallmentPostFields(
+                    values: installmentValues,
+                    onChanged: (name, value) =>
+                        setModalState(() => installmentValues[name] = value),
+                  )
+                else
+                  TextField(
+                    controller: contentCtrl,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: t.t('postDetailsLabel'),
+                      hintText: t.t('postDetailsHint'),
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: () async {
@@ -120,7 +193,7 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                   icon: const Icon(Icons.photo_library_outlined),
                   label: Text(
                     pickedImage == null
-                        ? 'Attach Photo'
+                        ? t.t('addPhoto')
                         : pickedImage!.path.split('/').last,
                   ),
                 ),
@@ -131,20 +204,35 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                       : () async {
                           if (titleCtrl.text.trim().isEmpty) {
                             AppSnackBar.showError(
-                                context, 'Please enter a title');
+                                context, t.t('titleRequired'));
+                            return;
+                          }
+                          if (isInstallment &&
+                              !InstallmentPostFields.isValid(installmentValues)) {
+                            AppSnackBar.showError(
+                              context, t.t('installmentAmountsInvalid'),
+                            );
                             return;
                           }
                           setModalState(() => posting = true);
                           try {
-                            await context.read<FeedProvider>().createCustomerPost(
+                            final created = await context
+                                .read<FeedProvider>()
+                                .createCustomerPost(
                                   title: titleCtrl.text,
-                                  content: contentCtrl.text,
+                                  content: isInstallment ? null : contentCtrl.text,
+                                  installmentAmounts:
+                                      isInstallment ? Map.of(installmentValues) : null,
                                   mediaFile: pickedImage,
                                 );
                             if (ctx.mounted) Navigator.pop(ctx);
                             if (mounted) {
                               AppSnackBar.showSuccess(
-                                  context, 'Post published');
+                                context,
+                                created.isPending
+                                    ? t.t('postSubmittedPending')
+                                    : t.t('postPublished'),
+                              );
                             }
                           } catch (e) {
                             if (mounted) {
@@ -157,7 +245,7 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                             }
                           }
                         },
-                  child: Text(posting ? 'Posting...' : 'Publish'),
+                  child: Text(posting ? t.t('loading') : t.t('publishPost')),
                 ),
               ],
             ),
@@ -180,10 +268,14 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final localeProvider = context.watch<LocaleProvider>();
     final auth = context.watch<AuthProvider>();
     final feed = context.watch<FeedProvider>();
     final session = auth.session;
     final isCustomer = session?.isCustomer == true;
+    final isStaff = session?.isStaff == true;
+    final isAuthenticated = auth.isAuthenticated;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF0F2F5),
@@ -191,119 +283,191 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
         elevation: 0.5,
-        title: const Row(
+        title: Row(
           children: [
-            CircleAvatar(
+            const CircleAvatar(
               radius: 16,
               backgroundImage: AssetImage('assets/images/logo.png'),
             ),
-            SizedBox(width: 10),
-            Text(
-              'KNEAYERNG Feed',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 19,
-                color: Color(0xFF1877F2),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                t.t('socialFeedTitle'),
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 18,
+                  color: Color(0xFF1877F2),
+                ),
               ),
             ),
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: ActionChip(
+              visualDensity: VisualDensity.compact,
+              label: Text(
+                t.t('switchLanguageLabel'),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+              ),
+              onPressed: () => localeProvider.toggleLanguage(),
+            ),
+          ),
           if (session == null) ...[
             IconButton(
-              tooltip: 'Staff Login',
+              tooltip: t.t('staffLogin'),
               onPressed: _openStaffPin,
               icon: const Icon(Icons.admin_panel_settings_outlined),
             ),
             Padding(
               padding: const EdgeInsets.only(right: 10),
-              child: FilledButton(
-                onPressed: () => context.push(AppRoutes.customerLogin),
-                child: const Text('Login'),
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFE7F3FF),
+                  foregroundColor: const Color(0xFF1877F2),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => SocialAuthGate.showAuthModal(context),
+                icon: const Icon(Icons.person_outline_rounded, size: 17),
+                label: Text(
+                  t.t('login'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
             ),
-          ] else if (isCustomer) ...[
+          ] else ...[
             Padding(
               padding: const EdgeInsets.only(right: 10),
               child: FilledButton.icon(
-                onPressed: () => context.go(AppRoutes.customerHome),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => context.go(isCustomer
+                    ? AppRoutes.customerHome
+                    : AppRoutes.staffDashboard),
                 icon: const Icon(Icons.dashboard_outlined, size: 17),
-                label: const Text('Dashboard'),
+                label: Text(t.t('dashboard')),
               ),
             ),
           ],
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () => feed.refresh(),
-        child: ListView(
-          controller: _scrollController,
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            if (session == null)
-              _GuestWelcomeBanner(
-                onLoginTap: () => context.push(AppRoutes.customerLogin),
-              )
-            else if (isCustomer)
-              _PostComposerBar(
-                userName: session.user.name,
-                onTap: _openCreatePostSheet,
-              ),
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: SizedBox(
-                height: 38,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: _filters.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, index) {
-                    final (key, label) = _filters[index];
-                    final selected = feed.selectedType == key;
-                    return ChoiceChip(
-                      label: Text(label),
-                      selected: selected,
-                      onSelected: (_) => feed.refresh(postType: key),
-                    );
-                  },
+      body: Column(
+        children: [
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _FeedSectionButton(
+                    icon: Icons.dynamic_feed_rounded,
+                    label: t.t('feedTabLabel'),
+                    selected: _activeSection == 0,
+                    onTap: () => setState(() => _activeSection = 0),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _FeedSectionButton(
+                    icon: Icons.playlist_play_rounded,
+                    label: t.t('playlistsTabLabel'),
+                    selected: _activeSection == 1,
+                    onTap: () {
+                      setState(() => _activeSection = 1);
+                      final f = context.read<FeedProvider>();
+                      if (f.playlists.isEmpty && !f.playlistsLoading) {
+                        f.loadPlaylists();
+                      }
+                    },
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            if (feed.loading && feed.posts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (feed.error != null && feed.posts.isEmpty)
-              ErrorStateWidget(
-                message: feed.error!,
-                onRetry: () => feed.refresh(),
-              )
-            else if (feed.posts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: EmptyStateWidget(message: 'No posts available yet'),
-              )
-            else
-              ...feed.posts.map(
-                (post) => _FacebookPostCard(
-                  post: post,
-                  isLoggedInCustomer: isCustomer,
-                  currentCustomerId:
-                      isCustomer ? (session?.user.id ?? 0) : 0,
-                  onRequireLogin: () => context.push(AppRoutes.customerLogin),
-                ),
-              ),
-            if (feed.loadingMore)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-          ],
-        ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _activeSection == 1
+                ? const VideoPlaylistsView()
+                : RefreshIndicator(
+                    onRefresh: () => feed.refresh(),
+                    child: ListView(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.only(bottom: 24),
+                      children: [
+                        _PostComposerBar(
+                          userName:
+                              session?.user.name ?? t.t('socialFeedTitle'),
+                          isGuest: session == null,
+                          onTap: _openCreatePostSheet,
+                        ),
+                        Container(
+                          color: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: SizedBox(
+                            height: 38,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              itemCount: _filters.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (_, index) {
+                                final (key, labelKey) = _filters[index];
+                                final selected = feed.selectedType == key;
+                                return ChoiceChip(
+                                  label: Text(t.t(labelKey)),
+                                  selected: selected,
+                                  onSelected: (_) =>
+                                      feed.refresh(postType: key),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (feed.loading && feed.posts.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        else if (feed.error != null && feed.posts.isEmpty)
+                          ErrorStateWidget(
+                            message: feed.error!,
+                            onRetry: () => feed.refresh(),
+                          )
+                        else if (feed.posts.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: EmptyStateWidget(
+                                message: t.t('noPostsYet')),
+                          )
+                        else
+                          ...feed.posts.map(
+                            (post) => _FacebookPostCard(
+                              post: post,
+                              isLoggedInCustomer: isAuthenticated,
+                              currentCustomerId: isAuthenticated
+                                  ? (session?.user.id ?? 0)
+                                  : 0,
+                            ),
+                          ),
+                        if (feed.loadingMore)
+                          const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(child: CircularProgressIndicator()),
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
       ),
       bottomNavigationBar: isCustomer
           ? BottomNavigationBar(
@@ -315,79 +479,186 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                 if (index == 3) context.push(AppRoutes.customerChats);
                 if (index == 4) context.push(AppRoutes.customerProfile);
               },
-              items: const [
-                BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
+              items: [
                 BottomNavigationBarItem(
-                    icon: Icon(Icons.dynamic_feed), label: 'Feed'),
+                    icon: const Icon(Icons.home), label: t.t('dashboard')),
                 BottomNavigationBarItem(
-                    icon: Icon(Icons.assignment), label: 'Loans'),
-                BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'Chat'),
+                    icon: const Icon(Icons.dynamic_feed),
+                    label: t.t('socialNavLabel')),
                 BottomNavigationBarItem(
-                    icon: Icon(Icons.person), label: 'Profile'),
+                    icon: const Icon(Icons.assignment), label: t.t('loans')),
+                BottomNavigationBarItem(
+                    icon: const Icon(Icons.chat), label: t.t('inquire')),
+                BottomNavigationBarItem(
+                    icon: const Icon(Icons.person), label: t.t('profile')),
               ],
             )
-          : null,
+          : isStaff
+              ? BottomNavigationBar(
+                  currentIndex: 1,
+                  type: BottomNavigationBarType.fixed,
+                  onTap: (index) {
+                    if (index == 0) context.go(AppRoutes.staffDashboard);
+                    if (index == 2) context.push(AppRoutes.staffLoans);
+                    if (index == 3) context.push(AppRoutes.staffCalculate);
+                    if (index == 4) context.push(AppRoutes.staffChats);
+                  },
+                  items: [
+                    BottomNavigationBarItem(
+                        icon: const Icon(Icons.home_rounded),
+                        label: t.t('dashboard')),
+                    BottomNavigationBarItem(
+                        icon: const Icon(Icons.dynamic_feed),
+                        label: t.t('socialNavLabel')),
+                    BottomNavigationBarItem(
+                        icon: const Icon(Icons.assignment),
+                        label: t.t('loans')),
+                    const BottomNavigationBarItem(
+                        icon: Icon(Icons.calculate), label: 'Calculate'),
+                    const BottomNavigationBarItem(
+                        icon: Icon(Icons.chat), label: 'Chat'),
+                  ],
+                )
+              : BottomNavigationBar(
+                  currentIndex: feed.selectedType == 'product_promo' ? 1 : 0,
+                  type: BottomNavigationBarType.fixed,
+                  selectedItemColor: const Color(0xFF1877F2),
+                  unselectedItemColor: const Color(0xFF667085),
+                  onTap: (index) async {
+                    if (index == 0) {
+                      feed.refresh(postType: 'all');
+                      if (_scrollController.hasClients) {
+                        _scrollController.animateTo(
+                          0,
+                          duration: const Duration(milliseconds: 250),
+                          curve: Curves.easeOut,
+                        );
+                      }
+                    } else if (index == 1) {
+                      feed.refresh(postType: 'product_promo');
+                    } else if (index == 2) {
+                      await _openCreatePostSheet();
+                    } else if (index == 3) {
+                      await SocialAuthGate.guard(
+                        context,
+                        actionLabel: t.t('inquire'),
+                        onAuthorized: () {
+                          if (!context.mounted) return;
+                          final isStaffUser =
+                              context.read<AuthProvider>().session?.isStaff ==
+                                  true;
+                          context.push(isStaffUser
+                              ? AppRoutes.staffChats
+                              : AppRoutes.customerChats);
+                        },
+                      );
+                    } else if (index == 4) {
+                      await SocialAuthGate.showAuthModal(context);
+                    }
+                  },
+                  items: [
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.dynamic_feed_rounded),
+                      label: t.t('socialNavLabel'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.local_offer_outlined),
+                      label: t.t('filterPromotions'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.add_circle_outline_rounded),
+                      label: t.t('post'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.chat_bubble_outline_rounded),
+                      label: t.t('inquire'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.person_outline_rounded),
+                      label: t.t('login'),
+                    ),
+                  ],
+                ),
     );
   }
 }
 
-class _GuestWelcomeBanner extends StatelessWidget {
-  const _GuestWelcomeBanner({required this.onLoginTap});
+class _FeedSectionButton extends StatelessWidget {
+  const _FeedSectionButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
-  final VoidCallback onLoginTap;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFD9E6FF)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Welcome to KNEAYERNG',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFE7F3FF) : const Color(0xFFF2F4F7),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? const Color(0xFF1877F2)
+                : const Color(0xFFE4E7EC),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'Browse installment products & promotions, or sign in with Telegram to check your loans and chat with us.',
-            style: TextStyle(fontSize: 12.5, color: Color(0xFF475467)),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Expanded(
-                child: TelegramLoginButton(
-                  label: 'Telegram Sign In',
-                  compact: true,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected
+                  ? const Color(0xFF1877F2)
+                  : const Color(0xFF475467),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: selected
+                      ? const Color(0xFF1877F2)
+                      : const Color(0xFF344054),
                 ),
               ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: onLoginTap,
-                child: const Text('Phone Login'),
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _PostComposerBar extends StatelessWidget {
-  const _PostComposerBar({required this.userName, required this.onTap});
+  const _PostComposerBar({
+    required this.userName,
+    required this.onTap,
+    this.isGuest = false,
+  });
 
   final String userName;
   final VoidCallback onTap;
+  final bool isGuest;
 
   @override
   Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -396,12 +667,9 @@ class _PostComposerBar extends StatelessWidget {
         children: [
           CircleAvatar(
             backgroundColor: const Color(0xFFE7F3FF),
-            child: Text(
-              safeInitial(userName, fallback: 'U'),
-              style: const TextStyle(
-                color: Color(0xFF1877F2),
-                fontWeight: FontWeight.bold,
-              ),
+            child: Icon(
+              isGuest ? Icons.person_outline : Icons.edit_outlined,
+              color: const Color(0xFF1877F2),
             ),
           ),
           const SizedBox(width: 10),
@@ -416,9 +684,9 @@ class _PostComposerBar extends StatelessWidget {
                   color: const Color(0xFFF0F2F5),
                   borderRadius: BorderRadius.circular(24),
                 ),
-                child: const Text(
-                  "What's on your mind? Share photo or question...",
-                  style: TextStyle(color: Color(0xFF65676B)),
+                child: Text(
+                  t.t('whatsOnYourMind'),
+                  style: const TextStyle(color: Color(0xFF65676B)),
                 ),
               ),
             ),
@@ -434,13 +702,11 @@ class _FacebookPostCard extends StatelessWidget {
     required this.post,
     required this.isLoggedInCustomer,
     required this.currentCustomerId,
-    required this.onRequireLogin,
   });
 
   final FeedPostModel post;
   final bool isLoggedInCustomer;
   final int currentCustomerId;
-  final VoidCallback onRequireLogin;
 
   static const _reactions = <(String, String)>[
     ('like', '👍'),
@@ -460,10 +726,13 @@ class _FacebookPostCard extends StatelessWidget {
   }
 
   Future<void> _showReactionPicker(BuildContext context) async {
-    if (!isLoggedInCustomer) {
-      onRequireLogin();
-      return;
-    }
+    final t = AppLocalizations.of(context);
+    final allowed = await SocialAuthGate.guard(
+      context,
+      actionLabel: t.t('like'),
+    );
+    if (!allowed || !context.mounted) return;
+
     final chosen = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -502,6 +771,7 @@ class _FacebookPostCard extends StatelessWidget {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final t = AppLocalizations.of(ctx);
           if (loading) {
             feed.loadComments(post.id).then((list) {
               if (ctx.mounted) {
@@ -517,7 +787,7 @@ class _FacebookPostCard extends StatelessWidget {
 
           return DraggableScrollableSheet(
             expand: false,
-            initialChildSize: 0.7,
+            initialChildSize: 0.72,
             maxChildSize: 0.92,
             builder: (ctx, scrollCtrl) => Padding(
               padding: EdgeInsets.only(
@@ -525,16 +795,17 @@ class _FacebookPostCard extends StatelessWidget {
               child: Column(
                 children: [
                   const SizedBox(height: 10),
-                  const Text(
-                    'Comments',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  Text(
+                    t.t('comments'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const Divider(),
                   Expanded(
                     child: loading
                         ? const Center(child: CircularProgressIndicator())
                         : comments.isEmpty
-                            ? const Center(child: Text('No comments yet'))
+                            ? Center(child: Text(t.t('noCommentsYet')))
                             : ListView.builder(
                                 controller: scrollCtrl,
                                 itemCount: comments.length,
@@ -558,44 +829,42 @@ class _FacebookPostCard extends StatelessWidget {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                    child: isLoggedInCustomer
-                        ? Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: commentCtrl,
-                                  decoration: const InputDecoration(
-                                    hintText: 'Write a comment...',
-                                    border: OutlineInputBorder(),
-                                    contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 8),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton.filled(
-                                onPressed: () async {
-                                  final text = commentCtrl.text.trim();
-                                  if (text.isEmpty) return;
-                                  commentCtrl.clear();
-                                  final added =
-                                      await feed.addComment(post.id, text);
-                                  if (ctx.mounted) {
-                                    setSheetState(() =>
-                                        comments = [added, ...comments]);
-                                  }
-                                },
-                                icon: const Icon(Icons.send),
-                              ),
-                            ],
-                          )
-                        : OutlinedButton(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              onRequireLogin();
-                            },
-                            child: const Text('Login to write a comment'),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: commentCtrl,
+                            decoration: InputDecoration(
+                              hintText: t.t('writeComment'),
+                              border: const OutlineInputBorder(),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          onPressed: () async {
+                            final text = commentCtrl.text.trim();
+                            if (text.isEmpty) return;
+                            await SocialAuthGate.guard(
+                              ctx,
+                              actionLabel: t.t('comment'),
+                              onAuthorized: () async {
+                                commentCtrl.clear();
+                                final added =
+                                    await feed.addComment(post.id, text);
+                                if (ctx.mounted) {
+                                  setSheetState(
+                                      () => comments = [added, ...comments]);
+                                }
+                              },
+                            );
+                          },
+                          icon: const Icon(Icons.send),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -606,76 +875,169 @@ class _FacebookPostCard extends StatelessWidget {
     );
   }
 
-  Future<void> _handleInquire(BuildContext context) async {
-    if (post.ctaType == 'call' && post.ctaPhone.isNotEmpty) {
+  Future<void> _handleInquire(
+    BuildContext context, {
+    InstallmentPlanOption? selectedPlan,
+  }) async {
+    final t = AppLocalizations.of(context);
+    if (selectedPlan == null &&
+        post.ctaType == 'call' &&
+        post.ctaPhone.isNotEmpty) {
       final uri = Uri(scheme: 'tel', path: post.ctaPhone);
       await launchUrl(uri, mode: LaunchMode.externalApplication);
       return;
     }
-    if (!isLoggedInCustomer) {
-      onRequireLogin();
-      return;
-    }
-    try {
-      final chat = context.read<ChatProvider>();
-      final threadId = await chat.createCustomerChat(
-        subject: post.title,
-      );
-      if (!context.mounted) return;
-      if (threadId != null && threadId > 0) {
-        context.push('/customer/chats/$threadId', extra: ChatChannel.live);
-      } else {
-        context.push(AppRoutes.customerChats);
-      }
-    } catch (e) {
-      if (context.mounted) AppSnackBar.showError(context, extractApiMessage(e));
-    }
+    await SocialAuthGate.guard(
+      context,
+      actionLabel: selectedPlan != null
+          ? t.t('applyInstallment')
+          : t.t('inquire'),
+      onAuthorized: () async {
+        try {
+          final auth = context.read<AuthProvider>();
+          if (auth.session?.isStaff == true) {
+            if (context.mounted) context.push(AppRoutes.staffChats);
+            return;
+          }
+          final chat = context.read<ChatProvider>();
+          final subject = selectedPlan != null
+              ? '${post.title} (${selectedPlan.months} ${t.t('monthsLabel')})'
+              : post.title;
+          final threadId = await chat.createCustomerChat(
+            subject: subject,
+          );
+          if (!context.mounted) return;
+          if (threadId != null && threadId > 0) {
+            if (selectedPlan != null) {
+              final down = post.effectiveDownPayment;
+              final priceText = post.price != null
+                  ? AppFormatters.formatMoney(post.price!, post.currency)
+                  : '-';
+              final downText = down != null
+                  ? AppFormatters.formatMoney(down, post.currency)
+                  : '-';
+              final monthlyText = AppFormatters.formatMoney(
+                selectedPlan.monthlyPayment,
+                post.currency,
+              );
+              await chat.sendText(
+                threadId,
+                'សូមស្នើបង់រំលស់៖\n'
+                '• ផលិតផល៖ ${post.title}\n'
+                '• តម្លៃពេញ៖ $priceText\n'
+                '• កក់មុន៖ $downText\n'
+                '• រយៈពេល៖ ${selectedPlan.months} ខែ ($monthlyText/ខែ)',
+                isCustomer: true,
+                channel: ChatChannel.live,
+              );
+              if (!context.mounted) return;
+            }
+            context.push('/customer/chats/$threadId', extra: ChatChannel.live);
+          } else {
+            context.push(AppRoutes.customerChats);
+          }
+        } catch (e) {
+          if (context.mounted) {
+            AppSnackBar.showError(context, extractApiMessage(e));
+          }
+        }
+      },
+    );
   }
 
   Future<void> _handleMenuAction(BuildContext context, String action) async {
+    final t = AppLocalizations.of(context);
     final feed = context.read<FeedProvider>();
     if (action == 'copy_link') {
       await Clipboard.setData(
           ClipboardData(text: 'https://pos.kytech.info/feed/${post.id}'));
-      if (context.mounted) AppSnackBar.showSuccess(context, 'Link copied');
+      if (context.mounted) AppSnackBar.showSuccess(context, t.t('linkCopied'));
       return;
     }
-    if (!isLoggedInCustomer) {
-      onRequireLogin();
-      return;
-    }
-    if (action == 'bookmark') {
-      await feed.toggleBookmark(post.id);
-    } else if (action == 'share') {
-      await feed.sharePost(post.id);
-      if (context.mounted) AppSnackBar.showSuccess(context, 'Shared to feed');
-    } else if (action == 'delete') {
-      await feed.deleteCustomerPost(post.id);
-      if (context.mounted) AppSnackBar.showSuccess(context, 'Post deleted');
-    } else if (action == 'block') {
-      await feed.blockAuthor(post.authorType, post.authorId);
-      if (context.mounted) AppSnackBar.showSuccess(context, 'User blocked');
-    } else if (action == 'report') {
-      await feed.reportPost(post.id, 'inappropriate');
-      if (context.mounted) {
-        AppSnackBar.showSuccess(context, 'Reported for moderation review');
-      }
-    }
+
+    final actionLabel = switch (action) {
+      'bookmark' => t.t('savePost'),
+      'share' => t.t('share'),
+      'delete' => t.t('delete'),
+      'block' => t.t('blockAuthor'),
+      'report' => t.t('reportPost'),
+      _ => null,
+    };
+
+    await SocialAuthGate.guard(
+      context,
+      actionLabel: actionLabel,
+      onAuthorized: () async {
+        if (action == 'bookmark') {
+          await feed.toggleBookmark(post.id);
+        } else if (action == 'share') {
+          await feed.sharePost(post.id);
+          if (context.mounted) {
+            AppSnackBar.showSuccess(context, t.t('postShared'));
+          }
+        } else if (action == 'delete') {
+          await feed.deleteCustomerPost(post.id);
+          if (context.mounted) {
+            AppSnackBar.showSuccess(context, t.t('postDeleted'));
+          }
+        } else if (action == 'block') {
+          await feed.blockAuthor(post.authorType, post.authorId);
+          if (context.mounted) {
+            AppSnackBar.showSuccess(context, t.t('authorBlocked'));
+          }
+        } else if (action == 'report') {
+          await feed.reportPost(post.id, 'inappropriate');
+          if (context.mounted) {
+            AppSnackBar.showSuccess(context, t.t('postReported'));
+          }
+        }
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final auth = context.read<AuthProvider>();
     final images = post.displayImageUrls;
     final isOwnCustomerPost = isLoggedInCustomer &&
-        post.authorType == 'customer' &&
+        post.authorType == auth.actorType &&
         post.authorId == currentCustomerId;
 
     return Container(
-      color: Colors.white,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: post.isPending
+            ? Border.all(color: const Color(0xFFF59E0B), width: 1.2)
+            : null,
+      ),
       margin: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (post.isPending)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: const Color(0xFFFFF8E1),
+              child: Row(
+                children: [
+                  const Icon(Icons.hourglass_top_rounded,
+                      size: 16, color: Color(0xFFB45309)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      t.t('postPendingApproval'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 6, 8),
             child: Row(
@@ -745,24 +1107,29 @@ class _FacebookPostCard extends StatelessWidget {
                 PopupMenuButton<String>(
                   onSelected: (v) => _handleMenuAction(context, v),
                   itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'bookmark',
-                      child: Text(post.isBookmarked ? 'Remove Saved' : 'Save Post'),
-                    ),
-                    const PopupMenuItem(value: 'share', child: Text('Reshare')),
-                    const PopupMenuItem(
-                        value: 'copy_link', child: Text('Copy Link')),
+                    if (!post.isPending) ...[
+                      PopupMenuItem(
+                        value: 'bookmark',
+                        child: Text(post.isBookmarked
+                            ? t.t('removeSaved')
+                            : t.t('savePost')),
+                      ),
+                      PopupMenuItem(
+                          value: 'share', child: Text(t.t('reshare'))),
+                      PopupMenuItem(
+                          value: 'copy_link', child: Text(t.t('copyLink'))),
+                    ],
                     if (isOwnCustomerPost)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'delete',
-                        child:
-                            Text('Delete', style: TextStyle(color: Colors.red)),
+                        child: Text(t.t('delete'),
+                            style: const TextStyle(color: Colors.red)),
                       )
                     else ...[
-                      const PopupMenuItem(
-                          value: 'report', child: Text('Report Post')),
-                      const PopupMenuItem(
-                          value: 'block', child: Text('Block Author')),
+                      PopupMenuItem(
+                          value: 'report', child: Text(t.t('reportPost'))),
+                      PopupMenuItem(
+                          value: 'block', child: Text(t.t('blockAuthor'))),
                     ],
                   ],
                 ),
@@ -784,7 +1151,13 @@ class _FacebookPostCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(post.content, style: const TextStyle(fontSize: 14.5)),
                 ],
-                if (post.estimatedMonthlyPayment != null ||
+                if (post.hasInstallmentPlans)
+                  InstallmentPlanCard(
+                    post: post,
+                    onApplyPlan: (plan) =>
+                        _handleInquire(context, selectedPlan: plan),
+                  )
+                else if (post.estimatedMonthlyPayment != null ||
                     post.price != null) ...[
                   const SizedBox(height: 8),
                   Wrap(
@@ -795,7 +1168,7 @@ class _FacebookPostCard extends StatelessWidget {
                         Chip(
                           backgroundColor: const Color(0xFFE7F3FF),
                           label: Text(
-                            'Est. ${AppFormatters.formatMoney(post.estimatedMonthlyPayment!, post.currency)}/mo',
+                            '${t.t('estPrefix')} ${AppFormatters.formatMoney(post.estimatedMonthlyPayment!, post.currency)}${t.t('perMonth')}',
                             style: const TextStyle(
                               color: Color(0xFF1877F2),
                               fontWeight: FontWeight.w800,
@@ -805,7 +1178,7 @@ class _FacebookPostCard extends StatelessWidget {
                       if (post.price != null && post.price! > 0)
                         Chip(
                           label: Text(
-                            'Price: ${AppFormatters.formatMoney(post.price!, post.currency)}',
+                            '${t.t('pricePrefix')}: ${AppFormatters.formatMoney(post.price!, post.currency)}',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ),
@@ -864,7 +1237,7 @@ class _FacebookPostCard extends StatelessWidget {
                       const TextStyle(fontSize: 12.5, color: Color(0xFF65676B)),
                 ),
                 Text(
-                  '${post.commentsCount} comments • ${post.sharesCount} shares • ${post.viewsCount} views',
+                  '${post.commentsCount} ${t.t('commentsCountLabel')} • ${post.sharesCount} ${t.t('sharesCountLabel')} • ${post.viewsCount} ${t.t('viewsCountLabel')}',
                   style:
                       const TextStyle(fontSize: 12.5, color: Color(0xFF65676B)),
                 ),
@@ -872,96 +1245,97 @@ class _FacebookPostCard extends StatelessWidget {
             ),
           ),
           const Divider(height: 1),
-          Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () {
-                    if (!isLoggedInCustomer) {
-                      onRequireLogin();
-                      return;
-                    }
-                    context
-                        .read<FeedProvider>()
-                        .react(post.id, post.myReaction ?? 'like');
-                  },
-                  onLongPress: () => _showReactionPicker(context),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          post.isLiked ? _emojiFor(post.myReaction) : '👍',
-                          style: const TextStyle(fontSize: 16),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          post.isLiked
-                              ? (post.myReaction ?? 'Like').toUpperCase()
-                              : 'Like',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: post.isLiked
-                                ? const Color(0xFF1877F2)
-                                : const Color(0xFF65676B),
-                          ),
-                        ),
-                      ],
+          if (!post.isPending)
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () => SocialAuthGate.guard(
+                      context,
+                      actionLabel: t.t('like'),
+                      onAuthorized: () => context
+                          .read<FeedProvider>()
+                          .react(post.id, post.myReaction ?? 'like'),
                     ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: InkWell(
-                  onTap: () => _openCommentsSheet(context),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.mode_comment_outlined,
-                            size: 18, color: Color(0xFF65676B)),
-                        SizedBox(width: 6),
-                        Text('Comment',
+                    onLongPress: () => _showReactionPicker(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            post.isLiked ? _emojiFor(post.myReaction) : '👍',
+                            style: const TextStyle(fontSize: 16),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            post.isLiked
+                                ? t.t(post.myReaction ?? 'like')
+                                : t.t('like'),
                             style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF65676B))),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: InkWell(
-                  onTap: () => _handleInquire(context),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          post.ctaType == 'call'
-                              ? Icons.call_outlined
-                              : Icons.chat_bubble_outline,
-                          size: 18,
-                          color: const Color(0xFF1877F2),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          post.ctaType == 'call' ? 'Call' : 'Inquire',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1877F2),
+                              fontWeight: FontWeight.w700,
+                              color: post.isLiked
+                                  ? const Color(0xFF1877F2)
+                                  : const Color(0xFF65676B),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => _openCommentsSheet(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.mode_comment_outlined,
+                              size: 18, color: Color(0xFF65676B)),
+                          const SizedBox(width: 6),
+                          Text(t.t('comment'),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF65676B))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => _handleInquire(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            post.ctaType == 'call'
+                                ? Icons.call_outlined
+                                : Icons.chat_bubble_outline,
+                            size: 18,
+                            color: const Color(0xFF1877F2),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            post.ctaType == 'call'
+                                ? t.t('call')
+                                : t.t('inquire'),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1877F2),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );

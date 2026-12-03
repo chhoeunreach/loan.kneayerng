@@ -234,23 +234,20 @@ class _CustomerLoanDetailScreenState extends State<CustomerLoanDetailScreen> {
 
   Future<void> _openLoanChat(BuildContext context, LoanModel loan) async {
     try {
-      final chatProvider = context.read<ChatProvider>();
-      final threadId = await chatProvider.createCustomerChat(
-        loanId: loan.id,
-        subject: 'Loan ${loan.loanNumber}',
-      );
+      final threadId = await context.read<ChatProvider>().createCustomerChat(
+            loanId: loan.id,
+            subject: 'Loan ${loan.loanNumber}',
+            type: 'customer_staff',
+          );
       if (!context.mounted) return;
-      if (threadId == null || threadId <= 0) {
-        AppSnackBar.showError(
-          context,
-          chatProvider.error ?? 'Failed to open chat',
+      if (threadId != null && threadId > 0) {
+        context.push(
+          '/customer/chats/$threadId',
+          extra: ChatChannel.live,
         );
-        return;
+      } else {
+        context.push('/customer/chats');
       }
-      context.push(
-        '/customer/chats/$threadId',
-        extra: ChatChannel.live,
-      );
     } catch (e) {
       if (!context.mounted) return;
       AppSnackBar.showError(context, extractApiMessage(e));

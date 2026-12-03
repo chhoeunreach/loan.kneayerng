@@ -18,8 +18,12 @@ import '../widgets/login_progress_dialog.dart';
 import '../widgets/login_status_box.dart';
 import '../widgets/telegram_login_button.dart';
 
+import 'customer_register_screen.dart';
+
 class CustomerLoginScreen extends StatefulWidget {
-  const CustomerLoginScreen({super.key});
+  const CustomerLoginScreen({super.key, this.returnToOrigin = false});
+
+  final bool returnToOrigin;
 
   @override
   State<CustomerLoginScreen> createState() => _CustomerLoginScreenState();
@@ -115,7 +119,11 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
       Navigator.of(context, rootNavigator: true).pop();
       setState(() => _statusMessage = 'Login successful');
       AppSnackBar.showSuccess(context, 'Login successful');
-      context.go(AppRoutes.customerHome);
+      if (widget.returnToOrigin) {
+        Navigator.of(context).pop(true);
+      } else {
+        context.go(AppRoutes.customerHome);
+      }
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -252,14 +260,49 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        const TelegramLoginButton(
-                          label: 'Continue with Telegram',
+                        TelegramLoginButton(
+                          label: t.t('continueWithTelegram'),
+                          returnToOrigin: widget.returnToOrigin,
+                          onVerified: widget.returnToOrigin
+                              ? () {
+                                  if (mounted) Navigator.of(context).pop(true);
+                                }
+                              : null,
                         ),
                         const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            if (widget.returnToOrigin) {
+                              final navigator = Navigator.of(context);
+                              final registered = await navigator.push<bool>(
+                                MaterialPageRoute(
+                                  builder: (_) => const CustomerRegisterScreen(
+                                    returnToOrigin: true,
+                                  ),
+                                ),
+                              );
+                              if (!mounted) return;
+                              if (registered == true) {
+                                navigator.pop(true);
+                              }
+                            } else {
+                              context.push(AppRoutes.customerRegister);
+                            }
+                          },
+                          icon: const Icon(Icons.person_add_outlined),
+                          label: Text(t.t('createAccount')),
+                        ),
+                        const SizedBox(height: 6),
                         TextButton.icon(
-                          onPressed: () => context.go(AppRoutes.publicFeed),
+                          onPressed: () {
+                            if (widget.returnToOrigin) {
+                              Navigator.of(context).pop(false);
+                            } else {
+                              context.go(AppRoutes.publicFeed);
+                            }
+                          },
                           icon: const Icon(Icons.dynamic_feed_outlined),
-                          label: const Text('Browse Public News Feed'),
+                          label: Text(t.t('browsePublicFeed')),
                         ),
                         if (_statusMessage != null) ...[
                           const SizedBox(height: 16),

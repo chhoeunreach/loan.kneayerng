@@ -41,6 +41,27 @@ class FeedMediaModel {
       );
 }
 
+class InstallmentPlanOption {
+  const InstallmentPlanOption({
+    required this.months,
+    required this.monthlyPayment,
+  });
+
+  final int months;
+  final double monthlyPayment;
+
+  Map<String, dynamic> toJson() => {
+        'months': months,
+        'monthly_payment': monthlyPayment,
+      };
+
+  factory InstallmentPlanOption.fromJson(Map<String, dynamic> json) =>
+      InstallmentPlanOption(
+        months: parseInt(json['months']),
+        monthlyPayment: parseDouble(json['monthly_payment']),
+      );
+}
+
 class FeedCommentModel {
   const FeedCommentModel({
     required this.id,
@@ -105,8 +126,10 @@ class FeedPostModel {
     required this.content,
     this.posProductId,
     this.price,
+    this.downPayment,
     this.currency = 'USD',
     this.estimatedMonthlyPayment,
+    this.installmentPlans = const [],
     this.ctaType = 'chat',
     this.ctaPhone = '',
     this.mediaUrls = const [],
@@ -139,8 +162,10 @@ class FeedPostModel {
   final String content;
   final int? posProductId;
   final double? price;
+  final double? downPayment;
   final String currency;
   final double? estimatedMonthlyPayment;
+  final List<InstallmentPlanOption> installmentPlans;
   final String ctaType;
   final String ctaPhone;
   final List<String> mediaUrls;
@@ -156,6 +181,68 @@ class FeedPostModel {
   final String? myReaction;
   final bool isBookmarked;
   final String publishedAt;
+
+  bool get isPending => status == 'pending';
+  bool get isPublished => status == 'published';
+  bool get isRejected => status == 'rejected';
+
+  double? get effectiveDownPayment =>
+      downPayment ?? _extractDownPaymentFromContent(content);
+
+  List<InstallmentPlanOption> get effectiveInstallmentPlans {
+    if (installmentPlans.isNotEmpty) return installmentPlans;
+    return _extractPlansFromContent(content);
+  }
+
+  bool get hasInstallmentPlans =>
+      postType == 'installment' ||
+      effectiveInstallmentPlans.isNotEmpty ||
+      (effectiveDownPayment != null && effectiveDownPayment! > 0);
+
+  static double? _extractDownPaymentFromContent(String text) {
+    if (text.trim().isEmpty) return null;
+    final m = RegExp(
+      r'(?:កក់មុន|កក់|down\s*payment)[:\s]*\$?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (m == null) return null;
+    return double.tryParse((m.group(1) ?? '').replaceAll(',', ''));
+  }
+
+  static List<InstallmentPlanOption> _extractPlansFromContent(String text) {
+    if (text.trim().isEmpty) return const [];
+    final monthPattern = RegExp(
+      r'(?:រយៈពេល\s*)?(\d{1,2})\s*(?:ខែ|mo|months?)',
+      caseSensitive: false,
+    );
+    final amountPattern = RegExp(
+      r'(?:(?:/|▸|:)\s*\$?\s*|\$\s*)([0-9][0-9,]*(?:\.[0-9]{1,2})?)|([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*\$',
+      caseSensitive: false,
+    );
+
+    final byMonths = <int, double>{};
+    for (final rawLine in text.split(RegExp(r'[\r\n]+'))) {
+      final monthMatch = monthPattern.firstMatch(rawLine);
+      if (monthMatch == null) continue;
+      final months = int.tryParse(monthMatch.group(1) ?? '');
+      if (months == null || months <= 0 || months > 120) continue;
+
+      final afterMonth = rawLine.substring(monthMatch.end);
+      final amountMatches = amountPattern.allMatches(afterMonth).toList();
+      if (amountMatches.isEmpty) continue;
+      final last = amountMatches.last;
+      final rawAmt = last.group(1) ?? last.group(2) ?? '';
+      final amount = double.tryParse(rawAmt.replaceAll(',', ''));
+      if (amount != null && amount > 0) {
+        byMonths[months] = amount;
+      }
+    }
+    final sorted = byMonths.entries.toList()
+      ..sort((a, b) => b.key.compareTo(a.key));
+    return sorted
+        .map((e) => InstallmentPlanOption(months: e.key, monthlyPayment: e.value))
+        .toList();
+  }
 
   List<String> get displayImageUrls {
     final urls = <String>[];
@@ -199,8 +286,10 @@ class FeedPostModel {
         content: content,
         posProductId: posProductId,
         price: price,
+        downPayment: downPayment,
         currency: currency,
         estimatedMonthlyPayment: estimatedMonthlyPayment,
+        installmentPlans: installmentPlans,
         ctaType: ctaType,
         ctaPhone: ctaPhone,
         mediaUrls: mediaUrls,
@@ -233,8 +322,10 @@ class FeedPostModel {
         'content': content,
         'pos_product_id': posProductId,
         'price': price,
+        'down_payment': downPayment,
         'currency': currency,
         'estimated_monthly_payment': estimatedMonthlyPayment,
+        'installment_plans': installmentPlans.map((p) => p.toJson()).toList(),
         'cta_type': ctaType,
         'cta_phone': ctaPhone,
         'media_urls': mediaUrls,
@@ -260,6 +351,10 @@ class FeedPostModel {
     final rawUrls = parseList(json['media_urls'], (e) => parseString(e))
         .where((u) => u.isNotEmpty)
         .toList();
+    final plans = parseList(
+      json['installment_plans'],
+      (e) => InstallmentPlanOption.fromJson(parseMap(e)),
+    ).where((p) => p.months > 0 && p.monthlyPayment > 0).toList();
 
     return FeedPostModel(
       id: parseInt(json['id']),
@@ -288,12 +383,16 @@ class FeedPostModel {
           ? null
           : parseInt(json['pos_product_id']),
       price: json['price'] == null ? null : parseDouble(json['price']),
+      downPayment: json['down_payment'] == null
+          ? null
+          : parseDouble(json['down_payment']),
       currency: parseString(json['currency']).isEmpty
           ? 'USD'
           : parseString(json['currency']),
       estimatedMonthlyPayment: json['estimated_monthly_payment'] == null
           ? null
           : parseDouble(json['estimated_monthly_payment']),
+      installmentPlans: plans,
       ctaType: parseString(json['cta_type']).isEmpty
           ? 'chat'
           : parseString(json['cta_type']),

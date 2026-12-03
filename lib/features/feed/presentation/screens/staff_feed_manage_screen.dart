@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../../../core/lang/app_localizations.dart';
 import '../../../../core/network/api_error_helper.dart';
 import '../../../../core/utils/app_formatters.dart';
 import '../../../../core/widgets/app_snackbar.dart';
@@ -12,6 +13,7 @@ import '../../../../providers/auth_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../data/feed_repository.dart';
 import '../../domain/models/feed_post_model.dart';
+import '../widgets/installment_post_fields.dart';
 
 class StaffFeedManageScreen extends StatefulWidget {
   const StaffFeedManageScreen({super.key});
@@ -66,6 +68,7 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
     final priceCtrl = TextEditingController();
     final monthlyCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
+    final installmentValues = <String, String>{};
     String postType = 'product_promo';
     String ctaType = 'chat';
     bool isPinned = false;
@@ -105,6 +108,8 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                     DropdownMenuItem(
                         value: 'product_promo', child: Text('Product Promo')),
                     DropdownMenuItem(
+                        value: 'installment', child: Text('លក់រំលស់')),
+                    DropdownMenuItem(
                         value: 'announcement', child: Text('Announcement')),
                     DropdownMenuItem(value: 'photo', child: Text('Photo')),
                     DropdownMenuItem(value: 'video', child: Text('Video')),
@@ -122,42 +127,50 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: contentCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Description',
-                    border: OutlineInputBorder(),
+                if (postType == 'installment') ...[
+                  InstallmentPostFields(
+                    values: installmentValues,
+                    onChanged: (name, value) =>
+                        setModalState(() => installmentValues[name] = value),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: priceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Price (USD)',
-                          border: OutlineInputBorder(),
+                ] else ...[
+                  TextField(
+                    controller: contentCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Description',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Price (USD)',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: monthlyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Est. Monthly',
-                          border: OutlineInputBorder(),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: monthlyCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Est. Monthly',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: ctaType,
@@ -219,18 +232,34 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                             AppSnackBar.showError(context, 'Title is required');
                             return;
                           }
+                          final isInstallment = postType == 'installment';
+                          if (isInstallment &&
+                              !InstallmentPostFields.isValid(installmentValues)) {
+                            AppSnackBar.showError(
+                              context,
+                              AppLocalizations.of(context)
+                                  .t('installmentAmountsInvalid'),
+                            );
+                            return;
+                          }
                           setModalState(() => saving = true);
                           try {
                             final locationId =
                                 context.read<AuthProvider>().activeLocationId;
                             await context.read<FeedRepository>().createStaffPost(
                                   title: titleCtrl.text,
-                                  content: contentCtrl.text,
+                                  content: isInstallment ? null : contentCtrl.text,
                                   postType: postType,
                                   locationId: locationId,
-                                  price: double.tryParse(priceCtrl.text.trim()),
-                                  estimatedMonthlyPayment:
-                                      double.tryParse(monthlyCtrl.text.trim()),
+                                  price: isInstallment
+                                      ? null
+                                      : double.tryParse(priceCtrl.text.trim()),
+                                  estimatedMonthlyPayment: isInstallment
+                                      ? null
+                                      : double.tryParse(monthlyCtrl.text.trim()),
+                                  installmentAmounts: isInstallment
+                                      ? Map.of(installmentValues)
+                                      : null,
                                   ctaType: ctaType,
                                   ctaPhone: phoneCtrl.text,
                                   isPinned: isPinned,
@@ -275,6 +304,28 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
     }
   }
 
+  Future<void> _approvePost(FeedPostModel post) async {
+    try {
+      await context.read<FeedRepository>().approveStaffPost(post.id);
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Post approved and published');
+      _load();
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  Future<void> _rejectPost(FeedPostModel post) async {
+    try {
+      await context.read<FeedRepository>().rejectStaffPost(post.id);
+      if (!mounted) return;
+      AppSnackBar.showSuccess(context, 'Post rejected');
+      _load();
+    } catch (e) {
+      if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
   Future<void> _resolveReport(int reportId, String action) async {
     try {
       await context.read<FeedRepository>().resolveReport(reportId, action);
@@ -290,10 +341,17 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final canCreate = auth.hasPermission('loan.feed.create');
+    final canApprove = (auth.session?.isOwnerOrAdmin ?? false) ||
+        auth.hasPermission('loan.feed.publish') ||
+        canCreate ||
+        auth.hasPermission('loan.feed.delete');
     final canDelete = auth.hasPermission('loan.feed.delete');
 
+    final pendingPosts = _posts.where((p) => p.isPending).toList();
+    final otherPosts = _posts.where((p) => !p.isPending).toList();
+
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('News Feed CMS'),
@@ -302,7 +360,8 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
           ],
           bottom: TabBar(
             tabs: [
-              Tab(text: 'Posts (${_posts.length})'),
+              Tab(text: 'Pending (${pendingPosts.length})'),
+              Tab(text: 'Posts (${otherPosts.length})'),
               Tab(text: 'Reports (${_reports.length})'),
             ],
           ),
@@ -320,13 +379,121 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                 ? ErrorStateWidget(message: _error!, onRetry: _load)
                 : TabBarView(
                     children: [
-                      _posts.isEmpty
+                      pendingPosts.isEmpty
+                          ? const EmptyStateWidget(
+                              message: 'No pending customer posts')
+                          : ListView.builder(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: pendingPosts.length,
+                              itemBuilder: (_, i) {
+                                final post = pendingPosts[i];
+                                final img = post.displayImageUrls.isNotEmpty
+                                    ? post.displayImageUrls.first
+                                    : '';
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            if (img.isNotEmpty) ...[
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: SizedBox(
+                                                  width: 52,
+                                                  height: 52,
+                                                  child: AuthNetworkImage(
+                                                    url: img,
+                                                    memCacheWidth: 150,
+                                                    fallback: const Icon(
+                                                        Icons.image_outlined),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                            ],
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    post.title,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 15,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    '${post.authorName} (${post.authorType}) • ${post.postType}',
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      color: Color(0xFF667085),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (post.content.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            post.content,
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                        if (canApprove) ...[
+                                          const SizedBox(height: 10),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.end,
+                                            children: [
+                                              OutlinedButton(
+                                                onPressed: () =>
+                                                    _rejectPost(post),
+                                                style: OutlinedButton.styleFrom(
+                                                  foregroundColor: Colors.red,
+                                                ),
+                                                child: const Text('Reject'),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              FilledButton.icon(
+                                                onPressed: () =>
+                                                    _approvePost(post),
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.green.shade700,
+                                                ),
+                                                icon: const Icon(
+                                                    Icons.check_rounded,
+                                                    size: 18),
+                                                label: const Text('Approve'),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                      otherPosts.isEmpty
                           ? const EmptyStateWidget(message: 'No posts yet')
                           : ListView.builder(
                               padding: const EdgeInsets.all(12),
-                              itemCount: _posts.length,
+                              itemCount: otherPosts.length,
                               itemBuilder: (_, i) {
-                                final post = _posts[i];
+                                final post = otherPosts[i];
                                 final img = post.displayImageUrls.isNotEmpty
                                     ? post.displayImageUrls.first
                                     : '';
@@ -357,7 +524,7 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     subtitle: Text(
-                                      '${post.postType} • ${post.likesCount} likes • ${post.viewsCount} views • ${AppFormatters.formatDate(post.publishedAt)}',
+                                      '${post.status.toUpperCase()} • ${post.postType} • ${post.likesCount} likes • ${AppFormatters.formatDate(post.publishedAt)}',
                                     ),
                                     trailing: canDelete
                                         ? IconButton(
