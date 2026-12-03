@@ -29,6 +29,8 @@ class DioClient {
   final Dio _dio;
   final AppConfig _config;
 
+  String get baseUrl => _config.baseUrl;
+
   String resolvePublicUrl(String url) {
     var value = url.trim().replaceAll('\\', '/');
     if (value.isEmpty) return '';
@@ -112,10 +114,16 @@ class DioClient {
     Object? data,
     Map<String, dynamic>? queryParameters,
     Options? options,
+    ProgressCallback? onSendProgress,
   }) async {
     try {
-      final response = await _dio.post<T>(path,
-          data: data, queryParameters: queryParameters, options: options);
+      final response = await _dio.post<T>(
+        path,
+        data: data,
+        queryParameters: queryParameters,
+        options: options,
+        onSendProgress: onSendProgress,
+      );
       if (kDebugMode) {
         debugPrint('DIO POST $path -> ${response.data}');
       }

@@ -39,7 +39,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   final List<_ChatFolder> _folders = [];
   Box<dynamic>? _folderBox;
   _InboxFilter _filter = _InboxFilter.all;
-  final ChatChannel _channel = ChatChannel.telegram;
+  final ChatChannel _channel = ChatChannel.live;
   String? _selectedFolderId;
   int? _selectedThreadId;
 
@@ -87,7 +87,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   }
 
   PreferredSizeWidget _buildAppBar(bool wideStaffLayout) {
-    const title = 'Telegram';
+    const title = 'Live Chat';
     return AppBar(
       automaticallyImplyLeading: !wideStaffLayout,
       backgroundColor: Colors.white,
@@ -101,13 +101,13 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
             height: 44,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Color(0x1F2AABEE),
+                color: Color(0x1F1877F2),
                 shape: BoxShape.circle,
                 border: Border.fromBorderSide(
-                  BorderSide(color: Color(0x592AABEE), width: 2),
+                  BorderSide(color: Color(0x591877F2), width: 2),
                 ),
               ),
-              child: Icon(Icons.telegram, color: Color(0xFF2AABEE)),
+              child: Icon(Icons.chat_bubble_rounded, color: Color(0xFF1877F2)),
             ),
           ),
           SizedBox(width: 12),
@@ -117,8 +117,8 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: Color(0xFF2AABEE),
-                fontSize: 28,
+                color: Color(0xFF1877F2),
+                fontSize: 24,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -130,13 +130,13 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
           tooltip: 'Create folder',
           onPressed: _showFolderNameDialog,
           icon: const Icon(Icons.create_new_folder_outlined),
-          color: const Color(0xFF2AABEE),
+          color: const Color(0xFF1877F2),
         ),
         IconButton(
           tooltip: 'Refresh',
           onPressed: _loadThreads,
           icon: const Icon(Icons.refresh),
-          color: const Color(0xFF2AABEE),
+          color: const Color(0xFF1877F2),
         ),
         if (_filter == _InboxFilter.folder && _activeFolder != null)
           PopupMenuButton<String>(
@@ -436,7 +436,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
             borderRadius: BorderRadius.circular(22),
             border: Border.all(
               color: selected
-                  ? const Color(0xFF2AABEE).withValues(alpha: 0.18)
+                  ? const Color(0xFF1877F2).withValues(alpha: 0.18)
                   : Colors.transparent,
             ),
             boxShadow: selected
@@ -471,7 +471,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                   decoration: BoxDecoration(
                     color: selected
-                        ? const Color(0xFF2AABEE)
+                        ? const Color(0xFF1877F2)
                         : const Color(0xFFD6DBE0),
                     borderRadius: BorderRadius.circular(999),
                   ),
@@ -814,14 +814,14 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
     }
 
     var id = thread.id;
-    if (!widget.isCustomer && _channel.isTelegram && id <= 0) {
+    if (!widget.isCustomer && id <= 0) {
       final customerId = thread.customerId;
       if (customerId == null || customerId <= 0) return;
       final chatProvider = context.read<ChatProvider>();
       final messenger = ScaffoldMessenger.of(context);
       final createdId = await chatProvider.createStaffChat(
         customerId: customerId,
-        channel: ChatChannel.telegram,
+        channel: ChatChannel.live,
       );
       if (!context.mounted || createdId == null || createdId <= 0) {
         _showActivationError(messenger, chatProvider.error);
@@ -840,14 +840,14 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
     ChatThreadModel thread,
   ) async {
     var id = thread.id;
-    if (_channel.isTelegram && id <= 0) {
+    if (!widget.isCustomer && id <= 0) {
       final customerId = thread.customerId;
       if (customerId == null || customerId <= 0) return;
       final chatProvider = context.read<ChatProvider>();
       final messenger = ScaffoldMessenger.of(context);
       final createdId = await chatProvider.createStaffChat(
         customerId: customerId,
-        channel: ChatChannel.telegram,
+        channel: ChatChannel.live,
       );
       if (!mounted || createdId == null || createdId <= 0) {
         _showActivationError(messenger, chatProvider.error);
@@ -876,7 +876,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
     String? error,
   ) {
     messenger.showSnackBar(
-      SnackBar(content: Text(error ?? 'Failed to activate Telegram chat')),
+      SnackBar(content: Text(error ?? 'Failed to open Live Chat')),
     );
   }
 
@@ -926,7 +926,7 @@ class _ThreadRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = thread.displayName.isEmpty ? 'Chat' : thread.displayName;
     final preview = _threadPreview(thread);
-    final canShowMenu = !isCustomer && !channel.isTelegram;
+    final canShowMenu = !isCustomer;
     final canDelete = canShowMenu && thread.canDelete == true;
     final showClose = canShowMenu && !canDelete;
 
@@ -996,7 +996,7 @@ class _ThreadRow extends StatelessWidget {
                         _typeIcon(thread.lastMessageType),
                         size: 17,
                         color: thread.typing
-                            ? const Color(0xFF2AABEE)
+                            ? const Color(0xFF1877F2)
                             : Colors.grey.shade500,
                       ),
                       const SizedBox(width: 5),
@@ -1007,7 +1007,7 @@ class _ThreadRow extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: thread.typing
-                                ? const Color(0xFF2AABEE)
+                                ? const Color(0xFF1877F2)
                                 : Colors.grey.shade600,
                             fontSize: 14,
                             fontStyle: thread.typing
@@ -1021,33 +1021,6 @@ class _ThreadRow extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (channel.isTelegram) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.telegram,
-                          size: 14,
-                          color: Color(0xFF2AABEE),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            thread.id <= 0
-                                ? 'Tap to start Telegram chat'
-                                : 'Telegram chat',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF2AABEE),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -1076,7 +1049,7 @@ class _ThreadRow extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 12,
                             color: thread.unreadCount > 0
-                                ? const Color(0xFF2AABEE)
+                                ? const Color(0xFF1877F2)
                                 : Colors.grey.shade500,
                             fontWeight: thread.unreadCount > 0
                                 ? FontWeight.w700
@@ -1147,7 +1120,7 @@ class _ThreadRow extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF2AABEE),
+                        color: const Color(0xFF1877F2),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(

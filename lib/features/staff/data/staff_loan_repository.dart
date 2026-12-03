@@ -311,32 +311,6 @@ class StaffLoanRepository {
     }
   }
 
-  Future<TelegramConnectResult> createTelegramConnectLink(int loanId) async {
-    final res = await _client.post<dynamic>(
-      '/mobile/loans/$loanId/telegram/connect-link',
-    );
-    final api = ApiResponseModel.fromJson(parseMap(res.data));
-    if (!api.success) {
-      throw api.message.isEmpty
-          ? 'Failed to create Telegram connect link'
-          : api.message;
-    }
-    return TelegramConnectResult.fromJson(parseMap(api.data));
-  }
-
-  Future<void> sendTelegramMessage(int loanId, String message) async {
-    final res = await _client.post<dynamic>(
-      '/mobile/loans/$loanId/telegram/message',
-      data: {'message': message},
-    );
-    final api = ApiResponseModel.fromJson(parseMap(res.data));
-    if (!api.success) {
-      throw api.message.isEmpty
-          ? 'Failed to send Telegram message'
-          : api.message;
-    }
-  }
-
   Map<String, dynamic> _normalizeLoanMap(dynamic json) {
     final map = Map<String, dynamic>.from(parseMap(json));
     final summary = parseMap(map['loan_summary']);
@@ -421,28 +395,6 @@ class StaffLoanRepository {
       }
     }
   }
-}
-
-class TelegramConnectResult {
-  TelegramConnectResult({
-    required this.connected,
-    required this.link,
-    required this.expiresAt,
-    required this.telegramUsername,
-  });
-
-  final bool connected;
-  final String link;
-  final String expiresAt;
-  final String telegramUsername;
-
-  factory TelegramConnectResult.fromJson(Map<String, dynamic> json) =>
-      TelegramConnectResult(
-        connected: parseBool(json['connected']),
-        link: parseString(json['link']),
-        expiresAt: parseString(json['expires_at']),
-        telegramUsername: parseString(json['telegram_username']),
-      );
 }
 
 class LoanPaymentRelatedData {

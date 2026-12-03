@@ -191,7 +191,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
               foregroundColor: Colors.grey.shade900,
             ),
           ),
-          if (!widget.isCustomer && !widget.channel.isTelegram)
+          if (!widget.isCustomer)
             PopupMenuButton<String>(
               onSelected: (v) async {
                 if (v == 'close') {
@@ -256,7 +256,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       ),
       body: Stack(
         children: [
-          const Positioned.fill(child: _TelegramChatBackdrop()),
+          const Positioned.fill(child: _LiveChatBackdrop()),
           Column(
             children: [
               if (provider.error != null && provider.messages.isEmpty)
@@ -460,10 +460,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     ChatProvider provider,
     dynamic thread,
   ) {
-    final canSendInvoice = !widget.isCustomer &&
-        widget.channel.isTelegram &&
-        thread?.loanId is int &&
-        thread.loanId > 0;
+    final canSendInvoice =
+        !widget.isCustomer && thread?.loanId is int && thread.loanId > 0;
     final canAddPayment =
         !widget.isCustomer && thread?.loanId is int && thread.loanId > 0;
     final showPay = widget.isCustomer;
@@ -1023,8 +1021,8 @@ class _TypingIndicator extends StatelessWidget {
   }
 }
 
-class _TelegramChatBackdrop extends StatelessWidget {
-  const _TelegramChatBackdrop();
+class _LiveChatBackdrop extends StatelessWidget {
+  const _LiveChatBackdrop();
 
   @override
   Widget build(BuildContext context) {
@@ -1040,12 +1038,12 @@ class _TelegramChatBackdrop extends StatelessWidget {
           ],
         ),
       ),
-      child: CustomPaint(painter: _TelegramPatternPainter()),
+      child: CustomPaint(painter: _LiveChatPatternPainter()),
     );
   }
 }
 
-class _TelegramPatternPainter extends CustomPainter {
+class _LiveChatPatternPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()

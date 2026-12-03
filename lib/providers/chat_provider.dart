@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/network/realtime_socket_service.dart';
+import '../core/services/firebase_chat_service.dart';
 import '../features/chat/data/chat_repository.dart';
 import '../features/chat/domain/models/chat_channel.dart';
 import '../features/chat/domain/models/chat_message_model.dart';
@@ -11,8 +12,16 @@ import '../features/chat/domain/models/chat_thread_model.dart';
 import '../features/chat/presentation/services/voice_recorder_service.dart';
 
 class ChatProvider extends ChangeNotifier {
-  ChatProvider(this._repo);
+  ChatProvider(this._repo, {FirebaseChatService? firebaseChat})
+      : _firebaseChat = firebaseChat;
   final ChatRepository _repo;
+  FirebaseChatService? _firebaseChat;
+
+  void attachFirebaseChat(FirebaseChatService firebaseChat) {
+    _firebaseChat = firebaseChat;
+  }
+
+  bool get isFirebaseConnected => _firebaseChat?.isReady == true;
 
   bool inboxLoading = false;
   bool detailLoading = false;
@@ -34,6 +43,7 @@ class ChatProvider extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _recordTimer;
   StreamSubscription<Map<String, dynamic>>? _socketSub;
+  StreamSubscription<int>? _firebaseThreadSub;
   RealtimeSocketService? _socket;
   int _pollThreadId = 0;
   bool _pollIsCustomer = true;
@@ -162,8 +172,25 @@ class ChatProvider extends ChangeNotifier {
     _pollIsCustomer = isCustomer;
     _pollChannel = channel;
     _socket?.subscribe('private-loan.chat.thread.$threadId');
+    _firebaseThreadSub =
+        _firebaseChat?.watchThreadUpdates(threadId).listen((_) async {
+      if (_pollThreadId != threadId) return;
+      await loadThreadDetail(
+        threadId,
+        isCustomer: _pollIsCustomer,
+        channel: _pollChannel,
+        keepOldMessagesOnError: true,
+      );
+      await markRead(
+        threadId,
+        isCustomer: _pollIsCustomer,
+        channel: _pollChannel,
+      );
+    });
     _pollTimer = Timer.periodic(
-      Duration(seconds: _socket?.isConnected == true ? 20 : 5),
+      Duration(
+        seconds: (_socket?.isConnected == true || isFirebaseConnected) ? 20 : 5,
+      ),
       (_) async {
         await loadThreadDetail(_pollThreadId,
             isCustomer: _pollIsCustomer,
@@ -179,9 +206,27 @@ class ChatProvider extends ChangeNotifier {
     if (_pollThreadId > 0) {
       _socket?.unsubscribe('private-loan.chat.thread.$_pollThreadId');
     }
+    _firebaseThreadSub?.cancel();
+    _firebaseThreadSub = null;
     _pollTimer?.cancel();
     _pollTimer = null;
     _pollThreadId = 0;
+  }
+
+  Future<void> _mirrorCreatedMessage(
+    int threadId,
+    ChatMessageModel created, {
+    required bool isCustomer,
+  }) async {
+    await _firebaseChat?.mirrorSentMessage(
+      threadId: threadId,
+      messageId: created.id,
+      senderType: isCustomer ? 'customer' : 'staff',
+      senderId: created.senderId,
+      message: created.message,
+      messageType: created.messageType,
+      attachmentUrl: created.file?.url,
+    );
   }
 
   @override
@@ -230,8 +275,9 @@ class ChatProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await _repo.sendTextMessage(threadId, text.trim(),
+      final created = await _repo.sendTextMessage(threadId, text.trim(),
           isCustomer: isCustomer, channel: channel);
+      await _mirrorCreatedMessage(threadId, created, isCustomer: isCustomer);
       await loadThreadDetail(threadId,
           isCustomer: isCustomer,
           channel: channel,
@@ -258,8 +304,9 @@ class ChatProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await _repo.sendImageMessage(threadId, image,
+      final created = await _repo.sendImageMessage(threadId, image,
           message: message, isCustomer: isCustomer, channel: channel);
+      await _mirrorCreatedMessage(threadId, created, isCustomer: isCustomer);
       await loadThreadDetail(threadId,
           isCustomer: isCustomer,
           channel: channel,
@@ -286,8 +333,9 @@ class ChatProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await _repo.sendFileMessage(threadId, file,
+      final created = await _repo.sendFileMessage(threadId, file,
           message: message, isCustomer: isCustomer, channel: channel);
+      await _mirrorCreatedMessage(threadId, created, isCustomer: isCustomer);
       await loadThreadDetail(threadId,
           isCustomer: isCustomer,
           channel: channel,
@@ -323,6 +371,7 @@ class ChatProvider extends ChangeNotifier {
         channel: channel,
         localUuid: localUuid,
       );
+      await _mirrorCreatedMessage(threadId, created, isCustomer: isCustomer);
       messages = [...messages, created];
       await markRead(threadId, isCustomer: isCustomer, channel: channel);
       await loadThreads(isCustomer: isCustomer, channel: channel);
@@ -432,11 +481,12 @@ class ChatProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await _repo.sendLocationMessage(threadId, lat, lng,
+      final created = await _repo.sendLocationMessage(threadId, lat, lng,
           address: address,
           message: message,
           isCustomer: isCustomer,
           channel: channel);
+      await _mirrorCreatedMessage(threadId, created, isCustomer: isCustomer);
       await loadThreadDetail(threadId,
           isCustomer: isCustomer,
           channel: channel,
@@ -462,12 +512,13 @@ class ChatProvider extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      await _repo.sendInvoiceImage(threadId, loanId,
+      final created = await _repo.sendInvoiceImage(threadId, loanId,
           message: message, imageMode: imageMode);
+      await _mirrorCreatedMessage(threadId, created, isCustomer: false);
       await loadThreadDetail(
         threadId,
         isCustomer: false,
-        channel: ChatChannel.telegram,
+        channel: ChatChannel.live,
         keepOldMessagesOnError: true,
       );
     } catch (e, stack) {

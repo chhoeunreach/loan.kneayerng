@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -21,6 +22,7 @@ class AuthNetworkImage extends StatelessWidget {
     this.memCacheWidth,
     this.memCacheHeight,
     this.showSpinner = true,
+    this.localFallbackFile,
   });
 
   final String url;
@@ -31,15 +33,45 @@ class AuthNetworkImage extends StatelessWidget {
   final int? memCacheWidth;
   final int? memCacheHeight;
   final bool showSpinner;
+  final File? localFallbackFile;
+
+  static String? _storageApiFallbackUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) return null;
+    final idx = uri.path.indexOf('/storage/');
+    if (idx < 0) return null;
+    final rel = uri.path.substring(idx + '/storage/'.length);
+    if (rel.isEmpty) return null;
+    return uri.replace(
+      path: '/api/social/public/media',
+      queryParameters: {'path': rel},
+    ).toString();
+  }
+
+  Widget _buildFallback() {
+    final local = localFallbackFile;
+    if (local != null && local.existsSync()) {
+      return Image.file(
+        local,
+        width: width,
+        height: height,
+        cacheWidth: memCacheWidth,
+        cacheHeight: memCacheHeight,
+        fit: fit,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return fallback;
+  }
 
   @override
   Widget build(BuildContext context) {
     final trimmed = url.trim();
-    if (trimmed.isEmpty) return fallback;
+    if (trimmed.isEmpty) return _buildFallback();
 
     if (trimmed.startsWith('data:image/')) {
       final bytes = _decodeDataUri(trimmed);
-      if (bytes == null || bytes.isEmpty) return fallback;
+      if (bytes == null || bytes.isEmpty) return _buildFallback();
       return Image.memory(
         bytes,
         width: width,
@@ -47,7 +79,7 @@ class AuthNetworkImage extends StatelessWidget {
         cacheWidth: memCacheWidth,
         cacheHeight: memCacheHeight,
         fit: fit,
-        errorBuilder: (_, __, ___) => fallback,
+        errorBuilder: (_, __, ___) => _buildFallback(),
       );
     }
 
@@ -85,8 +117,24 @@ class AuthNetworkImage extends StatelessWidget {
                 ),
               ),
             )
-          : fallback,
-      errorWidget: (_, __, ___) => fallback,
+          : _buildFallback(),
+      errorWidget: (_, __, ___) {
+        final mediaFallback = _storageApiFallbackUrl(trimmed);
+        if (mediaFallback != null && mediaFallback != trimmed) {
+          return CachedNetworkImage(
+            imageUrl: mediaFallback,
+            httpHeaders: headers.isEmpty ? null : headers,
+            width: width,
+            height: height,
+            memCacheWidth: memCacheWidth,
+            memCacheHeight: memCacheHeight,
+            fit: fit,
+            placeholder: (_, __) => _buildFallback(),
+            errorWidget: (_, __, ___) => _buildFallback(),
+          );
+        }
+        return _buildFallback();
+      },
     );
   }
 

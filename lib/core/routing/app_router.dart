@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/feed_provider.dart';
 import '../../features/auth/models/auth_session.dart';
 import '../../features/auth/presentation/screens/customer_login_screen.dart';
 import '../../features/auth/presentation/screens/customer_register_screen.dart';
@@ -33,6 +34,7 @@ import '../../features/chat/domain/models/chat_channel.dart';
 import '../../features/notifications/presentation/screens/notification_inbox_screen.dart';
 import '../../features/feed/presentation/screens/public_feed_screen.dart';
 import '../../features/feed/presentation/screens/staff_feed_manage_screen.dart';
+import '../../features/feed/presentation/screens/video_download_playlists_screen.dart';
 import '../../features/staff/presentation/screens/staff_payment_proofs_screen.dart';
 import '../../shared/presentation/screens/gps_tracking_screen.dart';
 import '../../features/settings/presentation/screens/server_settings_screen.dart';
@@ -81,6 +83,7 @@ class AppRoutes {
 
   // Shared / Public
   static const publicFeed = '/feed';
+  static const publicPlaylists = '/playlists';
   static const idCardScan = '/id-card-scan';
   static const offlineSync = '/offline-sync';
   static const settings = '/settings';
@@ -90,9 +93,14 @@ String? resolveAppRedirect({
   required bool initializing,
   required AuthSession? session,
   required String matchedLocation,
+  bool allowPublicFeed = true,
+  bool allowPublicPlaylists = true,
 }) {
   final isSplash = matchedLocation == AppRoutes.splash;
-  final isPublicFeed = matchedLocation == AppRoutes.publicFeed;
+  final isPublicFeed =
+      matchedLocation == AppRoutes.publicFeed && allowPublicFeed;
+  final isPublicPlaylists =
+      matchedLocation == AppRoutes.publicPlaylists && allowPublicPlaylists;
   final isAuthFlow = matchedLocation == AppRoutes.loginType ||
       matchedLocation == AppRoutes.staffLogin ||
       matchedLocation == AppRoutes.customerLogin ||
@@ -104,8 +112,10 @@ String? resolveAppRedirect({
   }
 
   if (session == null) {
-    if (isSplash) return AppRoutes.publicFeed;
-    return isPublicFeed || isAuthFlow || isSettings
+    if (isSplash) {
+      return allowPublicFeed ? AppRoutes.publicFeed : AppRoutes.customerLogin;
+    }
+    return isPublicFeed || isPublicPlaylists || isAuthFlow || isSettings
         ? null
         : AppRoutes.customerLogin;
   }
@@ -122,14 +132,17 @@ String? resolveAppRedirect({
   }
 }
 
-GoRouter createRouter(AuthProvider auth) {
+GoRouter createRouter(AuthProvider auth, {FeedProvider? feed}) {
   return GoRouter(
     initialLocation: AppRoutes.splash,
-    refreshListenable: auth,
+    refreshListenable:
+        feed == null ? auth : Listenable.merge([auth, feed]),
     redirect: (context, state) => resolveAppRedirect(
       initializing: auth.initializing,
       session: auth.session,
       matchedLocation: state.matchedLocation,
+      allowPublicFeed: feed?.allowPublicFeed ?? true,
+      allowPublicPlaylists: feed?.allowPublicPlaylists ?? true,
     ),
     routes: [
       GoRoute(path: AppRoutes.splash, builder: (_, __) => const SplashScreen()),
@@ -282,7 +295,7 @@ GoRouter createRouter(AuthProvider auth) {
           isCustomer: true,
           channel: state.extra is ChatChannel
               ? state.extra as ChatChannel
-              : ChatChannel.telegram,
+              : ChatChannel.live,
         ),
       ),
       GoRoute(
@@ -299,6 +312,9 @@ GoRouter createRouter(AuthProvider auth) {
       GoRoute(
           path: AppRoutes.publicFeed,
           builder: (_, __) => const PublicFeedScreen()),
+      GoRoute(
+          path: AppRoutes.publicPlaylists,
+          builder: (_, __) => const VideoDownloadPlaylistsScreen()),
       GoRoute(
           path: AppRoutes.idCardScan,
           builder: (_, __) => const IdCardScanScreen()),

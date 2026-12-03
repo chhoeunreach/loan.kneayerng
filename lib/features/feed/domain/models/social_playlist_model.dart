@@ -66,8 +66,29 @@ class ResolvedVideoPreview {
       );
     }
 
+    final lowerPath = uri.path.toLowerCase();
+    if (_directVideoExtensions.any(lowerPath.endsWith)) {
+      final fileName =
+          uri.pathSegments.isNotEmpty ? uri.pathSegments.last : 'Video.mp4';
+      return ResolvedVideoPreview(
+        sourcePlatform: 'direct',
+        sourceUrl: trimmed,
+        embedUrl: trimmed,
+        externalVideoId: null,
+        title: fileName.isEmpty ? 'Direct Video' : fileName,
+        thumbnailUrl: '',
+      );
+    }
+
     return null;
   }
+
+  static const _directVideoExtensions = {
+    '.mp4',
+    '.m4v',
+    '.mov',
+    '.webm',
+  };
 
   static const _youtubeHosts = {
     'youtube.com',
@@ -123,6 +144,9 @@ class SocialPlaylistItemModel {
     this.externalVideoId,
     required this.title,
     this.thumbnailUrl = '',
+    this.localFilePath,
+    this.fileSizeBytes,
+    this.savedToGallery = false,
     this.sortOrder = 0,
   });
 
@@ -134,10 +158,41 @@ class SocialPlaylistItemModel {
   final String? externalVideoId;
   final String title;
   final String thumbnailUrl;
+  final String? localFilePath;
+  final int? fileSizeBytes;
+  final bool savedToGallery;
   final int sortOrder;
+
+  SocialPlaylistItemModel copyWith({bool? savedToGallery}) =>
+      SocialPlaylistItemModel(
+        id: id,
+        playlistId: playlistId,
+        sourcePlatform: sourcePlatform,
+        sourceUrl: sourceUrl,
+        embedUrl: embedUrl,
+        externalVideoId: externalVideoId,
+        title: title,
+        thumbnailUrl: thumbnailUrl,
+        localFilePath: localFilePath,
+        fileSizeBytes: fileSizeBytes,
+        savedToGallery: savedToGallery ?? this.savedToGallery,
+        sortOrder: sortOrder,
+      );
 
   bool get isYouTube => sourcePlatform == 'youtube';
   bool get isFacebook => sourcePlatform == 'facebook';
+  bool get isDirect => sourcePlatform == 'direct';
+  bool get hasLocalFile =>
+      localFilePath != null && localFilePath!.trim().isNotEmpty;
+
+  String get formattedFileSize {
+    final bytes = fileSizeBytes ?? 0;
+    if (bytes <= 0) return '';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
 
   String get effectiveThumbnailUrl {
     if (thumbnailUrl.trim().isNotEmpty) return thumbnailUrl.trim();
@@ -163,6 +218,11 @@ class SocialPlaylistItemModel {
             ? 'Video'
             : parseString(json['title']),
         thumbnailUrl: parseString(json['thumbnail_url']),
+        localFilePath: json['local_file_path']?.toString(),
+        fileSizeBytes: json['file_size_bytes'] == null
+            ? null
+            : parseInt(json['file_size_bytes']),
+        savedToGallery: parseBool(json['saved_to_gallery']),
         sortOrder: parseInt(json['sort_order']),
       );
 
@@ -175,6 +235,9 @@ class SocialPlaylistItemModel {
         'external_video_id': externalVideoId,
         'title': title,
         'thumbnail_url': thumbnailUrl,
+        'local_file_path': localFilePath,
+        'file_size_bytes': fileSizeBytes,
+        'saved_to_gallery': savedToGallery,
         'sort_order': sortOrder,
       };
 }

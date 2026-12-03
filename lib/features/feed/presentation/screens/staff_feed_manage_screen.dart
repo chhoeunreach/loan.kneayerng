@@ -13,6 +13,7 @@ import '../../../../providers/auth_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../data/feed_repository.dart';
 import '../../domain/models/feed_post_model.dart';
+import '../widgets/feed_composer_widgets.dart';
 import '../widgets/installment_post_fields.dart';
 
 class StaffFeedManageScreen extends StatefulWidget {
@@ -74,8 +75,42 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
     bool isPinned = false;
     bool sendPush = false;
     File? image;
+    File? thumbnailFile;
+    bool isVideo = false;
+    String? sizeSummary;
+    bool compressingPreview = false;
     bool saving = false;
+    double? uploadProgress;
+    String? uploadStage;
     final picker = ImagePicker();
+
+    Future<void> pickMedia(
+      StateSetter setModalState,
+      ImageSource source, {
+      bool pickVideo = false,
+    }) async {
+      setModalState(() => compressingPreview = true);
+      try {
+        final compressed = await pickAndCompressFeedImage(
+          picker: picker,
+          source: source,
+          isVideo: pickVideo,
+        );
+        if (compressed != null) {
+          setModalState(() {
+            image = compressed.file;
+            thumbnailFile = compressed.thumbnailFile;
+            isVideo = compressed.isVideo;
+            sizeSummary = compressed.sizeComparisonText;
+            if (compressed.isVideo && postType != 'installment') {
+              postType = 'video';
+            }
+          });
+        }
+      } finally {
+        setModalState(() => compressingPreview = false);
+      }
+    }
 
     await showModalBottomSheet<void>(
       context: context,
@@ -210,22 +245,79 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                   onChanged: (v) =>
                       setModalState(() => sendPush = v ?? false),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final f = await picker.pickImage(
-                      source: ImageSource.gallery,
-                      imageQuality: 85,
-                    );
-                    if (f != null) setModalState(() => image = File(f.path));
-                  },
-                  icon: const Icon(Icons.image_outlined),
-                  label: Text(
-                    image == null ? 'Select Image' : image!.path.split('/').last,
+                if (compressingPreview || image != null) ...[
+                  const SizedBox(height: 8),
+                  FeedImagePreviewBox(
+                    image: image,
+                    thumbnailFile: thumbnailFile,
+                    isVideo: isVideo,
+                    compressing: compressingPreview,
+                    sizeSummary: sizeSummary,
+                    onRemove: () {
+                      if (saving) return;
+                      setModalState(() {
+                        image = null;
+                        thumbnailFile = null;
+                        isVideo = false;
+                        sizeSummary = null;
+                      });
+                    },
                   ),
+                ],
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: (saving || compressingPreview)
+                            ? null
+                            : () => pickMedia(
+                                setModalState, ImageSource.gallery),
+                        icon: const Icon(Icons.photo_library_outlined,
+                            size: 18),
+                        label: const Text('Photo'),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: (saving || compressingPreview)
+                            ? null
+                            : () => pickMedia(
+                                  setModalState,
+                                  ImageSource.gallery,
+                                  pickVideo: true,
+                                ),
+                        icon: const Icon(Icons.videocam_outlined, size: 18),
+                        label: const Text('Video'),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: (saving || compressingPreview)
+                            ? null
+                            : () =>
+                                pickMedia(setModalState, ImageSource.camera),
+                        icon: const Icon(Icons.photo_camera_outlined,
+                            size: 18),
+                        label: const Text('Camera'),
+                      ),
+                    ),
+                  ],
                 ),
+                if (saving || uploadProgress != null) ...[
+                  const SizedBox(height: 10),
+                  FeedUploadProgressBanner(
+                    progress: uploadProgress ?? 0.08,
+                    stage: uploadStage ??
+                        (image != null ? 'uploading' : 'publishing'),
+                    sizeSummary: sizeSummary,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 FilledButton(
-                  onPressed: saving
+                  onPressed: (saving || compressingPreview)
                       ? null
                       : () async {
                           if (titleCtrl.text.trim().isEmpty) {
@@ -242,7 +334,12 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                             );
                             return;
                           }
-                          setModalState(() => saving = true);
+                          setModalState(() {
+                            saving = true;
+                            uploadProgress = 0.05;
+                            uploadStage =
+                                image != null ? 'compressing' : 'publishing';
+                          });
                           try {
                             final locationId =
                                 context.read<AuthProvider>().activeLocationId;
@@ -265,6 +362,15 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                                   isPinned: isPinned,
                                   sendPush: sendPush,
                                   mediaFile: image,
+                                  thumbnailFile: thumbnailFile,
+                                  onProgress: (progress, stage) {
+                                    if (ctx.mounted) {
+                                      setModalState(() {
+                                        uploadProgress = progress;
+                                        uploadStage = stage;
+                                      });
+                                    }
+                                  },
                                 );
                             if (ctx.mounted) Navigator.pop(ctx);
                             if (mounted) {
@@ -279,7 +385,11 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                             }
                           } finally {
                             if (ctx.mounted) {
-                              setModalState(() => saving = false);
+                              setModalState(() {
+                                saving = false;
+                                uploadProgress = null;
+                                uploadStage = null;
+                              });
                             }
                           }
                         },

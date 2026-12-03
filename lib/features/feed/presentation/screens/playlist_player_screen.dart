@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -12,7 +14,9 @@ import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/auth_network_image.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/feed_provider.dart';
+import '../../data/local_offline_video_server.dart';
 import '../../domain/models/social_playlist_model.dart';
+import 'web_downloader_screen.dart';
 
 class PlaylistPlayerScreen extends StatefulWidget {
   const PlaylistPlayerScreen({
@@ -33,6 +37,13 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
   int _activeIndex = 0;
   bool _loadingDetail = true;
   late final WebViewController _webController;
+  final _localServer = LocalOfflineVideoServer();
+
+  @override
+  void dispose() {
+    _localServer.close();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -77,15 +88,24 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
     _loadCurrentVideoIntoWebView();
   }
 
-  void _loadCurrentVideoIntoWebView() {
+  Future<void> _loadCurrentVideoIntoWebView() async {
     final item = _activeItem;
     if (item == null || item.embedUrl.isEmpty) return;
 
-    final escapedEmbed = const HtmlEscape().convert(item.embedUrl);
-    final isDirect = item.sourcePlatform == 'direct';
+    final localPath = item.localFilePath;
+    final hasOfflineFile =
+        localPath != null && localPath.isNotEmpty && File(localPath).existsSync();
+    String playableUrl = item.embedUrl;
+    if (hasOfflineFile) {
+      playableUrl = (await _localServer.urlForFile(localPath)) ??
+          Uri.file(localPath).toString();
+    }
+    if (!mounted) return;
+    final escapedUrl = const HtmlEscape().convert(playableUrl);
+    final isDirect = item.sourcePlatform == 'direct' || hasOfflineFile;
     final mediaBody = isDirect
-        ? '<video controls autoplay playsinline src="$escapedEmbed"></video>'
-        : '<iframe src="$escapedEmbed" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>';
+        ? '<video controls autoplay playsinline src="$escapedUrl"></video>'
+        : '<iframe src="$escapedUrl" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>';
 
     final html = '''
 <!DOCTYPE html>
@@ -103,10 +123,35 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
 
     _webController.loadHtmlString(
       html,
-      baseUrl: item.isFacebook
-          ? 'https://www.facebook.com'
-          : 'https://www.youtube.com',
+      baseUrl: hasOfflineFile
+          ? 'http://127.0.0.1/'
+          : (item.isFacebook
+              ? 'https://www.facebook.com'
+              : 'https://www.youtube.com'),
     );
+  }
+
+  Future<void> _openLocalFileOnDevice(SocialPlaylistItemModel item) async {
+    final path = item.localFilePath;
+    if (path == null || path.isEmpty || !File(path).existsSync()) return;
+    await OpenFilex.open(path);
+  }
+
+  Future<void> _saveItemToGallery(SocialPlaylistItemModel item) async {
+    final t = AppLocalizations.of(context);
+    final ok = await context
+        .read<FeedProvider>()
+        .savePlaylistItemToGallery(_playlist.id, item.id);
+    if (!mounted) return;
+    if (ok) {
+      final updatedItems = _playlist.items
+          .map((e) => e.id == item.id ? e.copyWith(savedToGallery: true) : e)
+          .toList();
+      setState(() => _playlist = _playlist.copyWith(items: updatedItems));
+      AppSnackBar.showSuccess(context, t.t('savedToGallerySuccess'));
+    } else {
+      AppSnackBar.showError(context, t.t('galleryPermissionDenied'));
+    }
   }
 
   Future<void> _openExternal() async {
@@ -134,155 +179,13 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
   }
 
   Future<void> _openAddLinkSheet() async {
-    final t = AppLocalizations.of(context);
-
-    final urlCtrl = TextEditingController();
-    final titleCtrl = TextEditingController();
-    ResolvedVideoPreview? preview;
-    bool resolving = false;
-    bool saving = false;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            18,
-            18,
-            MediaQuery.viewInsetsOf(ctx).bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  t.t('addVideoLink'),
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: urlCtrl,
-                  onChanged: (v) {
-                    final local = ResolvedVideoPreview.tryParseUrl(v);
-                    setModalState(() => preview = local);
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'YouTube / Facebook URL',
-                    hintText: t.t('pasteYoutubeOrFacebook'),
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      onPressed: resolving
-                          ? null
-                          : () async {
-                              final raw = urlCtrl.text.trim();
-                              if (raw.isEmpty) return;
-                              setModalState(() => resolving = true);
-                              try {
-                                final resolved = await context
-                                    .read<FeedProvider>()
-                                    .resolveVideoLink(raw);
-                                if (ctx.mounted) {
-                                  setModalState(() {
-                                    preview = resolved;
-                                    if (titleCtrl.text.trim().isEmpty) {
-                                      titleCtrl.text = resolved.title;
-                                    }
-                                  });
-                                }
-                              } catch (e) {
-                                if (mounted) {
-                                  AppSnackBar.showError(
-                                      context, extractApiMessage(e));
-                                }
-                              } finally {
-                                if (ctx.mounted) {
-                                  setModalState(() => resolving = false);
-                                }
-                              }
-                            },
-                      icon: resolving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.auto_fix_high_rounded),
-                      tooltip: t.t('fetchLinkPreview'),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: titleCtrl,
-                  decoration: InputDecoration(
-                    labelText: t.t('videoTitleOptional'),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                if (preview != null) ...[
-                  const SizedBox(height: 10),
-                  _PreviewBanner(preview: preview!),
-                ],
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          final rawUrl = urlCtrl.text.trim();
-                          if (rawUrl.isEmpty) {
-                            AppSnackBar.showError(
-                                context, t.t('unsupportedVideoLink'));
-                            return;
-                          }
-                          setModalState(() => saving = true);
-                          try {
-                            final added = await context
-                                .read<FeedProvider>()
-                                .addVideoToPlaylist(
-                                  _playlist.id,
-                                  sourceUrl: rawUrl,
-                                  title: titleCtrl.text.trim().isEmpty
-                                      ? null
-                                      : titleCtrl.text.trim(),
-                                );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              setState(() {
-                                _playlist = _playlist.copyWith(
-                                  items: [..._playlist.items, added],
-                                  itemsCount: _playlist.items.length + 1,
-                                );
-                                if (_playlist.items.length == 1) {
-                                  _activeIndex = 0;
-                                  _loadCurrentVideoIntoWebView();
-                                }
-                              });
-                              AppSnackBar.showSuccess(
-                                  context, t.t('videoAddedToPlaylist'));
-                            }
-                          } catch (e) {
-                            if (mounted) {
-                              AppSnackBar.showError(
-                                  context, extractApiMessage(e));
-                            }
-                          } finally {
-                            if (ctx.mounted) {
-                              setModalState(() => saving = false);
-                            }
-                          }
-                        },
-                  child: Text(saving ? t.t('loading') : t.t('addVideoLink')),
-                ),
-              ],
-            ),
-          ),
-        ),
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WebDownloaderScreen(targetPlaylistId: _playlist.id),
       ),
     );
+    if (!mounted) return;
+    await _loadFullPlaylist();
   }
 
   Future<void> _removeItem(SocialPlaylistItemModel item) async {
@@ -384,14 +287,34 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
                         ),
                       ),
                       const Spacer(),
-                      TextButton.icon(
-                        onPressed: _openExternal,
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: Text(
-                          t.t('openOriginalVideo'),
-                          style: const TextStyle(fontSize: 12),
+                      if (active.hasLocalFile) ...[
+                        if (!active.savedToGallery)
+                          TextButton.icon(
+                            onPressed: () => _saveItemToGallery(active),
+                            icon: const Icon(Icons.photo_library_outlined,
+                                size: 16),
+                            label: Text(
+                              t.t('saveToGallery'),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        TextButton.icon(
+                          onPressed: () => _openLocalFileOnDevice(active),
+                          icon: const Icon(Icons.folder_open_rounded, size: 16),
+                          label: Text(
+                            t.t('openDeviceFile'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
-                      ),
+                      ] else
+                        TextButton.icon(
+                          onPressed: _openExternal,
+                          icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                          label: Text(
+                            t.t('openOriginalVideo'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
                     ],
                   ),
                   Text(
@@ -516,6 +439,42 @@ class _PlaylistPlayerScreenState extends State<PlaylistPlayerScreen> {
                             child: Row(
                               children: [
                                 _PlatformTag(platform: item.sourcePlatform),
+                                if (item.hasLocalFile) ...[
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      () {
+                                        final base = item.savedToGallery
+                                            ? t.t('savedInGalleryBadge')
+                                            : t.t('offlineSavedBadge');
+                                        return item.formattedFileSize.isNotEmpty
+                                            ? '$base (${item.formattedFileSize})'
+                                            : base;
+                                      }(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF067647),
+                                      ),
+                                    ),
+                                  ),
+                                ] else ...[
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      t.t('requiresInternetBadge'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF667085),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 if (isPlaying) ...[
                                   const SizedBox(width: 8),
                                   Text(
@@ -589,68 +548,6 @@ class _PlatformTag extends StatelessWidget {
       child: Text(
         safeDisplayText(label, 'Video'),
         style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: fg),
-      ),
-    );
-  }
-}
-
-class _PreviewBanner extends StatelessWidget {
-  const _PreviewBanner({required this.preview});
-
-  final ResolvedVideoPreview preview;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFD0D5DD)),
-      ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              width: 68,
-              height: 46,
-              color: const Color(0xFF101828),
-              child: preview.thumbnailUrl.isNotEmpty
-                  ? AuthNetworkImage(
-                      url: preview.thumbnailUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 200,
-                      showSpinner: false,
-                      fallback: const Icon(Icons.play_circle_fill_rounded,
-                          color: Colors.white),
-                    )
-                  : Icon(
-                      preview.sourcePlatform == 'facebook'
-                          ? Icons.facebook_rounded
-                          : Icons.ondemand_video_rounded,
-                      color: Colors.white,
-                    ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _PlatformTag(platform: preview.sourcePlatform),
-                const SizedBox(height: 4),
-                Text(
-                  preview.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

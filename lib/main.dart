@@ -12,6 +12,7 @@ import 'core/network/auth_interceptor.dart';
 import 'core/network/dio_client.dart';
 import 'core/network/realtime_socket_service.dart';
 import 'core/routing/app_router.dart';
+import 'core/services/firebase_chat_service.dart';
 import 'core/storage/secure_storage_service.dart';
 import 'features/auth/data/auth_repository.dart';
 import 'features/auth/data/auth_service.dart';
@@ -39,11 +40,16 @@ Future<void> main() async {
   await Hive.initFlutter();
   await LoanPhotoCache.init();
 
-  runApp(const _Bootstrap());
+  final firebaseChat = FirebaseChatService();
+  await firebaseChat.initialize();
+
+  runApp(_Bootstrap(firebaseChat: firebaseChat));
 }
 
 class _Bootstrap extends StatelessWidget {
-  const _Bootstrap();
+  const _Bootstrap({required this.firebaseChat});
+
+  final FirebaseChatService firebaseChat;
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +58,7 @@ class _Bootstrap extends StatelessWidget {
         Provider<AppConfig>(create: (_) => AppConfig.fromEnvironment()),
         Provider<SecureStorageService>(create: (_) => SecureStorageService()),
         Provider<AuthEventBus>(create: (_) => AuthEventBus()),
+        Provider<FirebaseChatService>.value(value: firebaseChat),
         Provider<RealtimeSocketService>(
           create: (_) => RealtimeSocketService(),
           dispose: (_, socket) => socket.dispose(),
@@ -183,11 +190,15 @@ class _Bootstrap extends StatelessWidget {
                 ..refresh(),
           update: (_, repo, prev) => prev ?? StaffLateCustomersProvider(repo),
         ),
-        ChangeNotifierProxyProvider3<ChatRepository, RealtimeSocketService,
-            AuthProvider, ChatProvider>(
-          create: (context) => ChatProvider(context.read<ChatRepository>()),
-          update: (context, repo, socket, auth, prev) {
-            final provider = prev ?? ChatProvider(repo);
+        ChangeNotifierProxyProvider4<ChatRepository, RealtimeSocketService,
+            FirebaseChatService, AuthProvider, ChatProvider>(
+          create: (context) => ChatProvider(
+            context.read<ChatRepository>(),
+            firebaseChat: context.read<FirebaseChatService>(),
+          ),
+          update: (context, repo, socket, firebase, auth, prev) {
+            final provider = prev ?? ChatProvider(repo, firebaseChat: firebase);
+            provider.attachFirebaseChat(firebase);
             final session = auth.session;
             if (session != null) {
               provider.attachRealtimeSocket(
@@ -195,6 +206,18 @@ class _Bootstrap extends StatelessWidget {
                 baseUrl: context.read<ServerProvider>().baseUrl,
                 token: session.token,
               );
+              firebase.syncDeviceToken(
+                sessionKey: '${auth.actorType}:${session.user.id}',
+                registerToken: (token, platform) => context
+                    .read<NotificationRepository>()
+                    .registerDeviceToken(
+                      isCustomer: session.isCustomer,
+                      fcmToken: token,
+                      platform: platform,
+                    ),
+              );
+            } else {
+              firebase.clearSessionSync();
             }
             return provider;
           },
@@ -211,11 +234,12 @@ class _Bootstrap extends StatelessWidget {
               context.read<LocationRequestRepository>()),
           update: (_, repo, prev) => prev ?? LocationRequestProvider(repo),
         ),
-        ChangeNotifierProxyProvider2<FeedRepository, AuthProvider, FeedProvider>(
+        ChangeNotifierProxyProvider3<FeedRepository, AuthProvider,
+            ServerProvider, FeedProvider>(
           create: (context) => FeedProvider(context.read<FeedRepository>()),
-          update: (_, repo, auth, prev) {
-            final provider =
-                (prev ?? FeedProvider(repo))..updateRepository(repo);
+          update: (_, repo, auth, server, prev) {
+            final provider = (prev ?? FeedProvider(repo))
+              ..updateRepository(repo, baseUrl: server.baseUrl);
             provider.syncAuthSession(
               authKey: auth.isAuthenticated
                   ? '${auth.actorType}:${auth.session?.user.id ?? 0}'
@@ -224,8 +248,27 @@ class _Bootstrap extends StatelessWidget {
             return provider;
           },
         ),
-        ProxyProvider<AuthProvider, GoRouter>(
-          update: (_, auth, __) => createRouter(auth),
+        Provider<GoRouter>(
+          create: (context) {
+            final auth = context.read<AuthProvider>();
+            final router = createRouter(
+              auth,
+              feed: context.read<FeedProvider>(),
+            );
+            firebaseChat.setNotificationTapHandler((threadId) {
+              final session = auth.session;
+              if (session == null) return;
+              final route = session.isCustomer
+                  ? AppRoutes.customerChatDetail
+                  : AppRoutes.staffChatDetail;
+              router.push(route.replaceAll(':id', threadId.toString()));
+            });
+            return router;
+          },
+          dispose: (_, router) {
+            firebaseChat.setNotificationTapHandler(null);
+            router.dispose();
+          },
         ),
       ],
       child: const KneaYerngLoanApp(),

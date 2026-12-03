@@ -1,21 +1,46 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/network/api_error_helper.dart';
+import '../features/feed/data/feed_media_cache_service.dart';
 import '../features/feed/data/feed_repository.dart';
 import '../features/feed/data/local_playlist_repository.dart';
 import '../features/feed/domain/models/feed_post_model.dart';
 import '../features/feed/domain/models/social_playlist_model.dart';
 
 class FeedProvider extends ChangeNotifier {
-  FeedProvider(this._repo, {LocalPlaylistRepository? playlistRepo})
-      : _playlistRepo = playlistRepo ?? LocalPlaylistRepository();
+  FeedProvider(
+    this._repo, {
+    LocalPlaylistRepository? playlistRepo,
+    FeedMediaCacheService? mediaCache,
+  })  : _playlistRepo = playlistRepo ?? LocalPlaylistRepository(),
+        _mediaCache = mediaCache ?? FeedMediaCacheService();
 
   FeedRepository _repo;
   final LocalPlaylistRepository _playlistRepo;
+  final FeedMediaCacheService _mediaCache;
+  String? _lastBaseUrl;
 
-  void updateRepository(FeedRepository repo) {
+  FeedMediaCacheService get mediaCache => _mediaCache;
+
+  String get currentServerUrl => _repo.serverBaseUrl;
+
+  void updateRepository(FeedRepository repo, {String? baseUrl}) {
     _repo = repo;
+    final nextUrl = (baseUrl ?? repo.serverBaseUrl).trim();
+    if (_lastBaseUrl != null &&
+        nextUrl.isNotEmpty &&
+        _lastBaseUrl != nextUrl) {
+      _lastBaseUrl = nextUrl;
+      error = null;
+      Future.microtask(initAndRefresh);
+      return;
+    }
+    if (nextUrl.isNotEmpty) {
+      _lastBaseUrl = nextUrl;
+    }
   }
 
   bool loading = false;
@@ -27,15 +52,58 @@ class FeedProvider extends ChangeNotifier {
   List<FeedPostModel> posts = const [];
   bool playlistsLoading = false;
   String? playlistsError;
+  double? downloadProgress;
+  double? uploadProgress;
+  String? uploadStage;
+  String? uploadingTitle;
+  String? uploadingSizeSummary;
+  File? uploadingPreviewFile;
+  final Map<int, File> _localPostPreviewFiles = <int, File>{};
   List<SocialPlaylistModel> playlists = const [];
 
+  File? localPreviewForPost(int postId) => _localPostPreviewFiles[postId];
+  bool allowPublicFeed = true;
+  bool allowPublicPlaylists = true;
+
+  void _applyAccessPolicy(SocialAccessPolicy policy) {
+    final changed = allowPublicFeed != policy.publicFeedEnabled ||
+        allowPublicPlaylists != policy.publicPlaylistsEnabled;
+    allowPublicFeed = policy.publicFeedEnabled;
+    allowPublicPlaylists = policy.publicPlaylistsEnabled;
+    if (changed) notifyListeners();
+  }
+
+  Future<void> refreshAccessPolicy() async {
+    final cached = await _repo.loadCachedAccessPolicy();
+    if (cached != null) {
+      _applyAccessPolicy(cached);
+    }
+    try {
+      final live = await _repo.getAccessPolicy();
+      _applyAccessPolicy(live);
+    } catch (_) {
+      // Offline / unreachable: keep last cached Admin policy (defaults allow public).
+    }
+  }
+
   Future<void> initAndRefresh({int? locationId}) async {
-    if (posts.isEmpty) {
+    final cachedPolicy = await _repo.loadCachedAccessPolicy();
+    if (cachedPolicy != null) {
+      _applyAccessPolicy(cachedPolicy);
+    }
+    if (allowPublicFeed && posts.isEmpty) {
       final cached = await _repo.loadCachedFeed();
       if (cached.isNotEmpty) {
         posts = cached;
         notifyListeners();
       }
+    }
+    await refreshAccessPolicy();
+    if (!allowPublicFeed && _lastAuthKey == null) {
+      error = null;
+      loading = false;
+      notifyListeners();
+      return;
     }
     await refresh(locationId: locationId);
   }
@@ -53,8 +121,29 @@ class FeedProvider extends ChangeNotifier {
       posts = page.items;
       _nextCursor = page.nextCursor;
       hasMore = page.hasMore;
+      if (page.accessPolicy != null) {
+        _applyAccessPolicy(page.accessPolicy!);
+      }
+      unawaited(_mediaCache.warmUpFeedMedia(posts));
     } catch (e) {
-      error = e.toString();
+      final msg = extractApiMessage(e);
+      final lower = msg.toLowerCase();
+      final isAuthGateError =
+          lower.contains('public social feed is disabled') ||
+              lower.contains('authentication required') ||
+              lower.contains('unauthorized');
+      if (isAuthGateError && allowPublicFeed && _lastAuthKey == null) {
+        allowPublicFeed = false;
+        await _repo.saveCachedAccessPolicy(
+          SocialAccessPolicy(
+            publicFeedEnabled: false,
+            publicPlaylistsEnabled: allowPublicPlaylists,
+          ),
+        );
+        error = null;
+      } else {
+        error = msg;
+      }
     } finally {
       loading = false;
       notifyListeners();
@@ -74,6 +163,7 @@ class FeedProvider extends ChangeNotifier {
       posts = [...posts, ...page.items];
       _nextCursor = page.nextCursor;
       hasMore = page.hasMore;
+      unawaited(_mediaCache.warmUpFeedMedia(page.items));
     } catch (_) {
       // Keep existing list on pagination failure.
     } finally {
@@ -156,18 +246,52 @@ class FeedProvider extends ChangeNotifier {
   Future<FeedPostModel> createCustomerPost({
     required String title,
     String? content,
+    String postType = 'photo',
     Map<String, String>? installmentAmounts,
     File? mediaFile,
+    File? thumbnailFile,
+    String? sizeSummary,
   }) async {
-    final created = await _repo.createCustomerPost(
-      title: title,
-      content: content,
-      installmentAmounts: installmentAmounts,
-      mediaFile: mediaFile,
-    );
-    posts = [created, ...posts];
+    uploadProgress = 0.05;
+    uploadStage = mediaFile != null ? 'compressing' : 'publishing';
+    uploadingTitle = title.trim();
+    uploadingSizeSummary = sizeSummary;
+    uploadingPreviewFile = thumbnailFile ??
+        (mediaFile != null && !mediaFile.path.toLowerCase().endsWith('.mp4')
+            ? mediaFile
+            : null);
     notifyListeners();
-    return created;
+    try {
+      final created = await _repo.createCustomerPost(
+        title: title,
+        content: content,
+        postType: postType,
+        installmentAmounts: installmentAmounts,
+        mediaFile: mediaFile,
+        thumbnailFile: thumbnailFile,
+        onProgress: (progress, stage) {
+          uploadProgress = progress;
+          uploadStage = stage;
+          notifyListeners();
+        },
+      );
+      final localPreview = thumbnailFile ??
+          (mediaFile != null && !mediaFile.path.toLowerCase().endsWith('.mp4')
+              ? mediaFile
+              : null);
+      if (localPreview != null) {
+        _localPostPreviewFiles[created.id] = localPreview;
+      }
+      posts = [created, ...posts];
+      return created;
+    } finally {
+      uploadProgress = null;
+      uploadStage = null;
+      uploadingTitle = null;
+      uploadingSizeSummary = null;
+      uploadingPreviewFile = null;
+      notifyListeners();
+    }
   }
 
   Future<void> deleteCustomerPost(int postId) async {
@@ -279,6 +403,22 @@ class FeedProvider extends ChangeNotifier {
   }) =>
       _playlistRepo.resolveVideoLink(sourceUrl, customTitle: title);
 
+  void _updateDownloadProgress(int received, int total) {
+    if (total <= 0) {
+      downloadProgress = -1;
+    } else {
+      downloadProgress = (received / total).clamp(0.0, 1.0);
+    }
+    notifyListeners();
+  }
+
+  void _clearDownloadProgress() {
+    if (downloadProgress != null) {
+      downloadProgress = null;
+      notifyListeners();
+    }
+  }
+
   Future<SocialPlaylistModel> createPlaylist({
     required String title,
     String? description,
@@ -286,15 +426,49 @@ class FeedProvider extends ChangeNotifier {
     String? videoTitle,
     String ownerName = 'Local Device',
   }) async {
-    playlists = await _playlistRepo.createPlaylist(
-      title: title,
-      description: description,
-      sourceUrl: sourceUrl,
-      videoTitle: videoTitle,
-      ownerName: ownerName,
-    );
-    notifyListeners();
-    return playlists.first;
+    try {
+      playlists = await _playlistRepo.createPlaylist(
+        title: title,
+        description: description,
+        sourceUrl: sourceUrl,
+        videoTitle: videoTitle,
+        ownerName: ownerName,
+        onProgress: _updateDownloadProgress,
+      );
+      notifyListeners();
+      return playlists.first;
+    } finally {
+      _clearDownloadProgress();
+    }
+  }
+
+  Future<SocialPlaylistModel> quickSaveVideoLink(
+    String sourceUrl, {
+    String? videoTitle,
+    int? targetPlaylistId,
+    String? defaultPlaylistTitle,
+    String ownerName = 'Local Device',
+  }) async {
+    try {
+      playlists = await _playlistRepo.quickSaveLink(
+        sourceUrl: sourceUrl,
+        videoTitle: videoTitle,
+        targetPlaylistId: targetPlaylistId,
+        defaultPlaylistTitle: defaultPlaylistTitle,
+        ownerName: ownerName,
+        onProgress: _updateDownloadProgress,
+      );
+      notifyListeners();
+      if (targetPlaylistId != null) {
+        return playlists.firstWhere(
+          (p) => p.id == targetPlaylistId,
+          orElse: () => playlists.first,
+        );
+      }
+      return playlists.first;
+    } finally {
+      _clearDownloadProgress();
+    }
   }
 
   Future<SocialPlaylistItemModel> addVideoToPlaylist(
@@ -302,14 +476,19 @@ class FeedProvider extends ChangeNotifier {
     required String sourceUrl,
     String? title,
   }) async {
-    playlists = await _playlistRepo.addVideoToPlaylist(
-      playlistId,
-      sourceUrl: sourceUrl,
-      title: title,
-    );
-    notifyListeners();
-    final updated = playlists.firstWhere((p) => p.id == playlistId);
-    return updated.items.last;
+    try {
+      playlists = await _playlistRepo.addVideoToPlaylist(
+        playlistId,
+        sourceUrl: sourceUrl,
+        title: title,
+        onProgress: _updateDownloadProgress,
+      );
+      notifyListeners();
+      final updated = playlists.firstWhere((p) => p.id == playlistId);
+      return updated.items.last;
+    } finally {
+      _clearDownloadProgress();
+    }
   }
 
   Future<void> removeVideoFromPlaylist(int playlistId, int itemId) async {
@@ -321,5 +500,36 @@ class FeedProvider extends ChangeNotifier {
   Future<void> deletePlaylist(int playlistId) async {
     playlists = await _playlistRepo.deletePlaylist(playlistId);
     notifyListeners();
+  }
+
+  Future<bool> savePlaylistItemToGallery(int playlistId, int itemId) async {
+    final res = await _playlistRepo.saveItemToGallery(playlistId, itemId);
+    playlists = res.playlists;
+    notifyListeners();
+    return res.saved;
+  }
+
+  Future<SocialPlaylistModel> importLocalVideoFile(
+    String sourcePath, {
+    String? title,
+    int? targetPlaylistId,
+    String? defaultPlaylistTitle,
+    String ownerName = 'Local Device',
+  }) async {
+    playlists = await _playlistRepo.importLocalVideoFile(
+      sourcePath: sourcePath,
+      title: title,
+      targetPlaylistId: targetPlaylistId,
+      defaultPlaylistTitle: defaultPlaylistTitle,
+      ownerName: ownerName,
+    );
+    notifyListeners();
+    if (targetPlaylistId != null) {
+      return playlists.firstWhere(
+        (p) => p.id == targetPlaylistId,
+        orElse: () => playlists.first,
+      );
+    }
+    return playlists.first;
   }
 }

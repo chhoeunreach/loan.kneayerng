@@ -244,17 +244,59 @@ class FeedPostModel {
         .toList();
   }
 
+  static bool _isDirectVideoUrl(String raw) {
+    final lower = raw.trim().toLowerCase().split('?').first;
+    return lower.endsWith('.mp4') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.webm');
+  }
+
+  static bool _isImageExtUrl(String raw) {
+    final lower = raw.trim().toLowerCase().split('?').first;
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif');
+  }
+
+  String? get primaryVideoUrl {
+    for (final m in media) {
+      if (m.isVideo && m.url.trim().isNotEmpty) return m.url.trim();
+    }
+    for (final u in mediaUrls) {
+      final trimmed = u.trim();
+      if (trimmed.isNotEmpty && _isDirectVideoUrl(trimmed)) return trimmed;
+    }
+    if (postType == 'video' && mediaUrls.isNotEmpty) {
+      for (final u in mediaUrls) {
+        final trimmed = u.trim();
+        if (trimmed.isNotEmpty && !_isImageExtUrl(trimmed)) return trimmed;
+      }
+    }
+    return null;
+  }
+
+  bool get hasVideo => primaryVideoUrl != null;
+
   List<String> get displayImageUrls {
     final urls = <String>[];
     for (final m in media) {
       if (!m.isVideo && m.url.isNotEmpty) urls.add(m.url);
     }
     if (urls.isEmpty) {
+      final videoUrl = primaryVideoUrl;
       for (final u in mediaUrls) {
-        if (u.trim().isNotEmpty) urls.add(u.trim());
+        final trimmed = u.trim();
+        if (trimmed.isNotEmpty &&
+            !_isDirectVideoUrl(trimmed) &&
+            trimmed != videoUrl) {
+          urls.add(trimmed);
+        }
       }
     }
-    if (urls.isEmpty && thumbnailUrl.trim().isNotEmpty) {
+    if (urls.isEmpty && !hasVideo && thumbnailUrl.trim().isNotEmpty) {
       urls.add(thumbnailUrl.trim());
     }
     return urls;

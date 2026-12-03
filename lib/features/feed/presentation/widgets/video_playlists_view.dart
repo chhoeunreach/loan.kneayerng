@@ -5,7 +5,6 @@ import '../../../../core/lang/app_localizations.dart';
 import '../../../../core/network/api_error_helper.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/auth_network_image.dart';
-import '../../../../providers/auth_provider.dart';
 import '../../../../providers/feed_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../domain/models/social_playlist_model.dart';
@@ -19,6 +18,8 @@ class VideoPlaylistsView extends StatefulWidget {
 }
 
 class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
+  bool _offlineOnly = false;
+
   @override
   void initState() {
     super.initState();
@@ -28,243 +29,6 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
         feed.loadPlaylists();
       }
     });
-  }
-
-  Future<void> _openCreateOrAddSheet({bool createNewOnly = false}) async {
-    final t = AppLocalizations.of(context);
-    final feed = context.read<FeedProvider>();
-    final titleCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final urlCtrl = TextEditingController();
-    final videoTitleCtrl = TextEditingController();
-
-    final availablePlaylists = feed.playlists;
-    int? selectedPlaylistId =
-        (!createNewOnly && availablePlaylists.isNotEmpty)
-            ? availablePlaylists.first.id
-            : null;
-    bool createNew = createNewOnly || availablePlaylists.isEmpty;
-    ResolvedVideoPreview? preview;
-    bool resolving = false;
-    bool saving = false;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            18,
-            18,
-            MediaQuery.viewInsetsOf(ctx).bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  createNew ? t.t('createPlaylist') : t.t('addVideoLink'),
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: urlCtrl,
-                  onChanged: (v) {
-                    setModalState(
-                        () => preview = ResolvedVideoPreview.tryParseUrl(v));
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'YouTube / Facebook Link',
-                    hintText: t.t('pasteYoutubeOrFacebook'),
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      tooltip: t.t('fetchLinkPreview'),
-                      onPressed: resolving
-                          ? null
-                          : () async {
-                              final raw = urlCtrl.text.trim();
-                              if (raw.isEmpty) return;
-                              setModalState(() => resolving = true);
-                              try {
-                                final resolved = await feed.resolveVideoLink(raw);
-                                if (ctx.mounted) {
-                                  setModalState(() {
-                                    preview = resolved;
-                                    if (videoTitleCtrl.text.trim().isEmpty) {
-                                      videoTitleCtrl.text = resolved.title;
-                                    }
-                                    if (createNew &&
-                                        titleCtrl.text.trim().isEmpty) {
-                                      titleCtrl.text = resolved.title;
-                                    }
-                                  });
-                                }
-                              } catch (e) {
-                                if (mounted) {
-                                  AppSnackBar.showError(
-                                      context, extractApiMessage(e));
-                                }
-                              } finally {
-                                if (ctx.mounted) {
-                                  setModalState(() => resolving = false);
-                                }
-                              }
-                            },
-                      icon: resolving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.auto_fix_high_rounded),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: videoTitleCtrl,
-                  decoration: InputDecoration(
-                    labelText: t.t('videoTitleOptional'),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                if (preview != null) ...[
-                  const SizedBox(height: 10),
-                  _PlaylistPreviewTile(preview: preview!),
-                ],
-                if (!createNewOnly && availablePlaylists.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      t.t('orCreateNewPlaylist'),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    value: createNew,
-                    onChanged: (v) => setModalState(() => createNew = v),
-                  ),
-                ],
-                if (!createNew && availablePlaylists.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<int>(
-                    initialValue: selectedPlaylistId,
-                    decoration: InputDecoration(
-                      labelText: t.t('selectPlaylist'),
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: availablePlaylists
-                        .map(
-                          (pl) => DropdownMenuItem<int>(
-                            value: pl.id,
-                            child: Text(
-                              pl.title,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) =>
-                        setModalState(() => selectedPlaylistId = v),
-                  ),
-                ],
-                if (createNew) ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: titleCtrl,
-                    decoration: InputDecoration(
-                      labelText: t.t('playlistTitle'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: descCtrl,
-                    maxLines: 2,
-                    decoration: InputDecoration(
-                      labelText: t.t('playlistDescription'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          final rawUrl = urlCtrl.text.trim();
-                          if (createNew && titleCtrl.text.trim().isEmpty) {
-                            AppSnackBar.showError(
-                                context, t.t('titleRequired'));
-                            return;
-                          }
-                          if (!createNew && rawUrl.isEmpty) {
-                            AppSnackBar.showError(
-                                context, t.t('unsupportedVideoLink'));
-                            return;
-                          }
-                          setModalState(() => saving = true);
-                          try {
-                            if (createNew) {
-                              final created = await feed.createPlaylist(
-                                title: titleCtrl.text,
-                                description: descCtrl.text,
-                                sourceUrl: rawUrl.isEmpty ? null : rawUrl,
-                                videoTitle: videoTitleCtrl.text.trim().isEmpty
-                                    ? null
-                                    : videoTitleCtrl.text.trim(),
-                                ownerName: t.t('myDevice'),
-                              );
-                              if (ctx.mounted) Navigator.pop(ctx);
-                              if (mounted) {
-                                AppSnackBar.showSuccess(
-                                  context,
-                                  created.isPending
-                                      ? t.t('playlistSubmittedPending')
-                                      : t.t('playlistCreated'),
-                                );
-                              }
-                            } else if (selectedPlaylistId != null) {
-                              await feed.addVideoToPlaylist(
-                                selectedPlaylistId!,
-                                sourceUrl: rawUrl,
-                                title: videoTitleCtrl.text.trim().isEmpty
-                                    ? null
-                                    : videoTitleCtrl.text.trim(),
-                              );
-                              if (ctx.mounted) Navigator.pop(ctx);
-                              if (mounted) {
-                                AppSnackBar.showSuccess(
-                                    context, t.t('videoAddedToPlaylist'));
-                              }
-                            }
-                          } catch (e) {
-                            if (mounted) {
-                              AppSnackBar.showError(
-                                  context, extractApiMessage(e));
-                            }
-                          } finally {
-                            if (ctx.mounted) {
-                              setModalState(() => saving = false);
-                            }
-                          }
-                        },
-                  child: Text(
-                    saving
-                        ? t.t('loading')
-                        : (createNew
-                            ? t.t('createPlaylist')
-                            : t.t('addVideoLink')),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _deletePlaylist(SocialPlaylistModel playlist) async {
@@ -280,9 +44,8 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final auth = context.watch<AuthProvider>();
     final feed = context.watch<FeedProvider>();
-    final session = auth.session;
+    final playlists = feed.playlists;
 
     return RefreshIndicator(
       onRefresh: () => feed.loadPlaylists(),
@@ -290,94 +53,135 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
+              color: const Color(0xFFECFDF3),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFABEFC6)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: Row(
               children: [
-                Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF3),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFABEFC6)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.smartphone_rounded,
-                          size: 16, color: Color(0xFF067647)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          t.t('localOnlyPlaylistsNotice'),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF067647),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF1877F2),
-                        ),
-                        onPressed: () =>
-                            _openCreateOrAddSheet(createNewOnly: false),
-                        icon: const Icon(Icons.link_rounded, size: 18),
-                        label: Text(
-                          t.t('addVideoLink'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                const Icon(Icons.smartphone_rounded,
+                    size: 17, color: Color(0xFF067647)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    t.t('localOnlyPlaylistsNotice'),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF067647),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () =>
-                          _openCreateOrAddSheet(createNewOnly: true),
-                      icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                      label: Text(t.t('createPlaylist')),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
+          if (feed.downloadProgress != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE4E7EC)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.downloading_rounded,
+                          size: 16, color: Color(0xFF1877F2)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          t.t('downloadingToDevice'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1877F2),
+                          ),
+                        ),
+                      ),
+                      if (feed.downloadProgress! >= 0)
+                        Text(
+                          '${(feed.downloadProgress! * 100).round()}%',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1877F2),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: feed.downloadProgress! < 0
+                          ? null
+                          : feed.downloadProgress,
+                      minHeight: 6,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
-          if (feed.playlistsLoading && feed.playlists.isEmpty)
+          if (playlists.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: Text(t.t('filterAll')),
+                  selected: !_offlineOnly,
+                  onSelected: (_) => setState(() => _offlineOnly = false),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.offline_pin_outlined, size: 16),
+                  label: Text(t.t('filterOfflineOnly')),
+                  selected: _offlineOnly,
+                  onSelected: (_) => setState(() => _offlineOnly = true),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (feed.playlistsLoading && playlists.isEmpty)
             const Padding(
               padding: EdgeInsets.all(32),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (feed.playlistsError != null && feed.playlists.isEmpty)
+          else if (feed.playlistsError != null && playlists.isEmpty)
             ErrorStateWidget(
               message: feed.playlistsError!,
               onRetry: () => feed.loadPlaylists(),
             )
-          else if (feed.playlists.isEmpty)
+          else if (playlists.isEmpty)
             Padding(
               padding: const EdgeInsets.all(32),
               child: EmptyStateWidget(message: t.t('noPlaylistsYet')),
             )
-          else
-            ...feed.playlists.map((pl) {
+          else ...() {
+            final visiblePlaylists = _offlineOnly
+                ? playlists
+                    .where((pl) => pl.items.any((it) => it.hasLocalFile))
+                    .toList()
+                : playlists;
+            if (visiblePlaylists.isEmpty) {
+              return [
+                Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: EmptyStateWidget(
+                    message: t.t('noOfflinePlaylistsYet'),
+                  ),
+                ),
+              ];
+            }
+            return visiblePlaylists.map((pl) {
               final cover = pl.effectiveCoverUrl;
-              final canDelete = pl.ownerType == 'local' ||
-                  (session != null &&
-                      ((session.isStaff && session.isOwnerOrAdmin) ||
-                          (pl.ownerType == auth.actorType &&
-                              pl.ownerId == session.user.id)));
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
                 clipBehavior: Clip.antiAlias,
@@ -397,21 +201,6 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (pl.isPending)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                          color: const Color(0xFFFFF8E1),
-                          child: Text(
-                            t.t('postPendingApproval'),
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF92400E),
-                            ),
-                          ),
-                        ),
                       Stack(
                         alignment: Alignment.center,
                         children: [
@@ -511,12 +300,11 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
                                 ],
                               ),
                             ),
-                            if (canDelete)
-                              IconButton(
-                                onPressed: () => _deletePlaylist(pl),
-                                icon: const Icon(Icons.delete_outline,
-                                    color: Colors.red),
-                              ),
+                            IconButton(
+                              onPressed: () => _deletePlaylist(pl),
+                              icon: const Icon(Icons.delete_outline,
+                                  color: Colors.red),
+                            ),
                           ],
                         ),
                       ),
@@ -524,78 +312,8 @@ class _VideoPlaylistsViewState extends State<VideoPlaylistsView> {
                   ),
                 ),
               );
-            }),
-        ],
-      ),
-    );
-  }
-}
-
-class _PlaylistPreviewTile extends StatelessWidget {
-  const _PlaylistPreviewTile({required this.preview});
-
-  final ResolvedVideoPreview preview;
-
-  @override
-  Widget build(BuildContext context) {
-    final isYt = preview.sourcePlatform == 'youtube';
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFD0D5DD)),
-      ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              width: 64,
-              height: 44,
-              color: const Color(0xFF101828),
-              child: preview.thumbnailUrl.isNotEmpty
-                  ? AuthNetworkImage(
-                      url: preview.thumbnailUrl,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 180,
-                      showSpinner: false,
-                      fallback: const Icon(Icons.play_circle_fill_rounded,
-                          color: Colors.white),
-                    )
-                  : Icon(
-                      isYt
-                          ? Icons.play_circle_fill_rounded
-                          : Icons.facebook_rounded,
-                      color: Colors.white,
-                    ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isYt ? 'YouTube' : 'Facebook',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: isYt
-                        ? const Color(0xFFD92D20)
-                        : const Color(0xFF1877F2),
-                  ),
-                ),
-                Text(
-                  preview.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ),
+            }).toList();
+          }(),
         ],
       ),
     );

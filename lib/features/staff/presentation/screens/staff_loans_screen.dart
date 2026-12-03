@@ -1,16 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/network/api_error_helper.dart';
@@ -20,13 +19,15 @@ import '../../../../core/utils/parsers.dart';
 import '../../../../core/utils/string_safety.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/auth_network_image.dart';
+import '../../../../features/chat/domain/models/chat_channel.dart';
 import '../../../../features/customer/domain/models/loan_model.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../../../providers/chat_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
 import '../../data/staff_loan_repository.dart';
 
 /// Opens the same collection flow used by the loans list, for contextual entry
-/// points such as Telegram chat.
+/// points such as Live Chat.
 Future<bool> openCollectionPaymentForLoan(
     BuildContext context, int loanId) async {
   final repository = context.read<StaffLoanRepository>();
@@ -262,133 +263,29 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
     }
   }
 
-  Future<void> _connectTelegram(LoanModel loan) async {
-    try {
-      final result =
-          await context.read<StaffLoanRepository>().createTelegramConnectLink(
-                loan.id,
-              );
-      if (!mounted) return;
-      if (result.connected) {
-        AppSnackBar.showSuccess(context, 'Customer already connected');
-        return;
-      }
-      if (result.link.isEmpty) {
-        AppSnackBar.showError(context, 'Telegram link was not returned');
-        return;
-      }
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Connect Telegram'),
-          content: SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 340),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Ask the customer to scan this QR code or use the link.',
-                  ),
-                  const SizedBox(height: 16),
-                  Center(
-                    child: Container(
-                      width: 220,
-                      height: 220,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE5E7EB)),
-                      ),
-                      child: QrImageView(
-                        data: result.link,
-                        version: QrVersions.auto,
-                        gapless: false,
-                        backgroundColor: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
-                    ),
-                    child: SelectableText(
-                      result.link,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                  if (result.expiresAt.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      'Expires: ${AppFormatters.formatDateTime(result.expiresAt)}',
-                      style:
-                          const TextStyle(color: Colors.blueGrey, fontSize: 12),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: result.link));
-                if (context.mounted) {
-                  AppSnackBar.showSuccess(context, 'Link copied');
-                }
-              },
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy'),
-            ),
-            FilledButton.icon(
-              onPressed: () async {
-                final opened = await launchUrl(
-                  Uri.parse(result.link),
-                  mode: LaunchMode.externalApplication,
-                );
-                if (!opened && context.mounted) {
-                  AppSnackBar.showError(context, 'Unable to open Telegram');
-                }
-              },
-              icon: const Icon(Icons.open_in_new),
-              label: const Text('Open'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
+  Future<void> _openLiveChat(LoanModel loan) async {
+    if (loan.customerId <= 0) {
+      AppSnackBar.showError(context, 'Customer ID is missing');
+      return;
     }
-  }
-
-  Future<void> _openTelegramChat(LoanModel loan) async {
     try {
-      final result =
-          await context.read<StaffLoanRepository>().createTelegramConnectLink(
-                loan.id,
-              );
+      final chatProvider = context.read<ChatProvider>();
+      final threadId = await chatProvider.createStaffChat(
+        customerId: loan.customerId,
+        loanId: loan.id,
+        subject:
+            loan.loanNumber.isEmpty ? 'Loan #${loan.id}' : loan.loanNumber,
+      );
       if (!mounted) return;
-      if (result.link.isEmpty) {
-        AppSnackBar.showError(context, 'Telegram link was not returned');
+      if (threadId == null || threadId <= 0) {
+        AppSnackBar.showError(
+            context, chatProvider.error ?? 'Failed to open Live Chat');
         return;
       }
-      final opened = await launchUrl(
-        Uri.parse(result.link),
-        mode: LaunchMode.externalApplication,
+      context.push(
+        AppRoutes.staffChatDetail.replaceAll(':id', threadId.toString()),
+        extra: ChatChannel.live,
       );
-      if (!opened && mounted) {
-        AppSnackBar.showError(context, 'Unable to open Telegram');
-      }
     } catch (e) {
       if (mounted) AppSnackBar.showError(context, extractApiMessage(e));
     }
@@ -623,8 +520,7 @@ class _StaffLoansScreenState extends State<StaffLoansScreen> {
                         onEdit: () => _editLoan(loan),
                         onPay: () => _receivePayment(loan),
                         onPrint: () => _printLoan(loan),
-                        onTelegramConnect: () => _connectTelegram(loan),
-                        onTelegramMessage: () => _openTelegramChat(loan),
+                        onOpenLiveChat: () => _openLiveChat(loan),
                         onDelete: () => _confirmDeleteLoan(loan),
                       );
                     },
@@ -709,8 +605,7 @@ class _StaffLoanTile extends StatelessWidget {
     required this.onEdit,
     required this.onPay,
     required this.onPrint,
-    required this.onTelegramConnect,
-    required this.onTelegramMessage,
+    required this.onOpenLiveChat,
     required this.onDelete,
     this.deleting = false,
   });
@@ -719,8 +614,7 @@ class _StaffLoanTile extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onPay;
   final VoidCallback onPrint;
-  final VoidCallback onTelegramConnect;
-  final VoidCallback onTelegramMessage;
+  final VoidCallback onOpenLiveChat;
   final VoidCallback onDelete;
   final bool deleting;
 
@@ -797,11 +691,8 @@ class _StaffLoanTile extends StatelessWidget {
                                   onPay();
                                 case _LoanAction.print:
                                   onPrint();
-                                case _LoanAction.telegramConnect:
-                                  onTelegramConnect();
-                                case _LoanAction.telegramMessage:
-                                  onTelegramMessage();
-                                  break;
+                                case _LoanAction.liveChat:
+                                  onOpenLiveChat();
                                 case _LoanAction.delete:
                                   onDelete();
                               }
@@ -840,17 +731,10 @@ class _StaffLoanTile extends StatelessWidget {
                                   ),
                                 ),
                                 const PopupMenuItem(
-                                  value: _LoanAction.telegramConnect,
+                                  value: _LoanAction.liveChat,
                                   child: _LoanActionItem(
-                                    icon: Icons.telegram,
-                                    label: 'Connect Telegram',
-                                  ),
-                                ),
-                                const PopupMenuItem(
-                                  value: _LoanAction.telegramMessage,
-                                  child: _LoanActionItem(
-                                    icon: Icons.open_in_new,
-                                    label: 'Open Telegram Chat',
+                                    icon: Icons.chat_outlined,
+                                    label: 'Live Chat',
                                   ),
                                 ),
                                 if ((auth.session?.isOwnerOrAdmin ?? false) ||
@@ -1890,8 +1774,7 @@ enum _LoanAction {
   edit,
   pay,
   print,
-  telegramConnect,
-  telegramMessage,
+  liveChat,
   delete,
 }
 

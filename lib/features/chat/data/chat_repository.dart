@@ -25,7 +25,6 @@ class ChatRepository {
   // - Customer: /customer/chats...
   // - Staff: /chats...
   String _base(bool isCustomer, ChatChannel channel) {
-    if (channel == ChatChannel.telegram) return '/telegram';
     return isCustomer ? '/customer' : '';
   }
 
@@ -286,9 +285,7 @@ class ChatRepository {
       isCustomer: isCustomer,
       channel: channel,
       fields: {
-        channel == ChatChannel.telegram
-            ? 'duration_seconds'
-            : 'audio_duration_seconds': durationSeconds,
+        'audio_duration_seconds': durationSeconds,
         if (localUuid != null && localUuid.trim().isNotEmpty)
           'local_uuid': localUuid.trim(),
       },
@@ -377,9 +374,7 @@ class ChatRepository {
         'message_type': 'location',
         'latitude': lat,
         'longitude': lng,
-        if (address != null)
-          channel == ChatChannel.telegram ? 'address' : 'location_address':
-              address,
+        if (address != null) 'location_address': address,
         if (message != null) 'message': message,
       },
     );
@@ -411,7 +406,7 @@ class ChatRepository {
     String imageMode = 'compressed',
   }) async {
     final res = await _client.post<dynamic>(
-      '/telegram/chats/$threadId/invoice-image',
+      '/chats/$threadId/invoice-image',
       data: {
         'loan_id': loanId,
         'image_mode': imageMode,
@@ -433,9 +428,6 @@ class ChatRepository {
     required bool isCustomer,
     ChatChannel channel = ChatChannel.live,
   }) async {
-    if (channel == ChatChannel.telegram) {
-      return;
-    }
     final res = await _client.post<dynamic>(
       '${_base(isCustomer, channel)}/chats/$threadId/typing',
     );

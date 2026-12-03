@@ -23,10 +23,14 @@ import '../../../../shared/widgets/state_widgets.dart';
 import '../../../chat/domain/models/chat_channel.dart';
 import '../../data/feed_repository.dart';
 import '../../domain/models/feed_post_model.dart';
+import '../../domain/models/social_playlist_model.dart';
+import '../widgets/feed_cache_sheet.dart';
+import '../widgets/feed_composer_widgets.dart';
 import '../widgets/installment_plan_card.dart';
-import '../widgets/installment_post_fields.dart';
 import '../widgets/social_auth_gate.dart';
-import '../widgets/video_playlists_view.dart';
+import 'facebook_create_post_screen.dart';
+import 'playlist_player_screen.dart';
+import 'video_download_playlists_screen.dart';
 
 class PublicFeedScreen extends StatefulWidget {
   const PublicFeedScreen({super.key});
@@ -37,8 +41,9 @@ class PublicFeedScreen extends StatefulWidget {
 
 class _PublicFeedScreenState extends State<PublicFeedScreen> {
   final _scrollController = ScrollController();
-  int _activeSection = 0; // 0 = Feed, 1 = Videos & Playlists
+  final _searchController = TextEditingController();
   bool _openingPostSheet = false;
+  bool _showSearchBar = false;
 
   static const _filters = <(String, String)>[
     ('all', 'filterAll'),
@@ -67,20 +72,33 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _openCreatePostSheet() async {
+  Future<void> _openCreatePostSheet({
+    ImageSource? initialImageSource,
+    bool initialPickVideo = false,
+    bool startInstallment = false,
+  }) async {
     if (_openingPostSheet) return;
     _openingPostSheet = true;
     try {
-      await _showCreatePostSheet();
+      await _showCreatePostSheet(
+        initialImageSource: initialImageSource,
+        initialPickVideo: initialPickVideo,
+        startInstallment: startInstallment,
+      );
     } finally {
       _openingPostSheet = false;
     }
   }
 
-  Future<void> _showCreatePostSheet() async {
+  Future<void> _showCreatePostSheet({
+    ImageSource? initialImageSource,
+    bool initialPickVideo = false,
+    bool startInstallment = false,
+  }) async {
     final t = AppLocalizations.of(context);
     final allowed = await SocialAuthGate.guard(
       context,
@@ -88,8 +106,9 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
     );
     if (!allowed || !mounted) return;
 
+    final authSession = context.read<AuthProvider>().session;
     var canPostInstallments = false;
-    if (context.read<AuthProvider>().session?.isCustomer == true) {
+    if (authSession?.isCustomer == true) {
       try {
         final settings = await context
             .read<FeedRepository>()
@@ -106,153 +125,57 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
     }
 
     if (!mounted) return;
-    final installmentValues = <String, String>{};
-    var isInstallment = false;
-    final titleCtrl = TextEditingController();
-    final contentCtrl = TextEditingController();
-    final picker = ImagePicker();
-    File? pickedImage;
-    bool posting = false;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            18,
-            18,
-            MediaQuery.viewInsetsOf(ctx).bottom + 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  t.t('createPostTitle'),
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                if (canPostInstallments) ...[
-                  DropdownButtonFormField<bool>(
-                    initialValue: false,
-                    items: [
-                      DropdownMenuItem(
-                        value: false,
-                        child: Text(t.t('regularPost')),
-                      ),
-                      DropdownMenuItem(
-                        value: true,
-                        child: Text(t.t('installmentPost')),
-                      ),
-                    ],
-                    onChanged: (value) =>
-                        setModalState(() => isInstallment = value == true),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                TextField(
-                  controller: titleCtrl,
-                  decoration: InputDecoration(
-                    labelText: t.t('postTitleLabel'),
-                    hintText: t.t('postTitleHint'),
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                if (isInstallment)
-                  InstallmentPostFields(
-                    values: installmentValues,
-                    onChanged: (name, value) =>
-                        setModalState(() => installmentValues[name] = value),
-                  )
-                else
-                  TextField(
-                    controller: contentCtrl,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      labelText: t.t('postDetailsLabel'),
-                      hintText: t.t('postDetailsHint'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final file = await picker.pickImage(
-                      source: ImageSource.gallery,
-                      imageQuality: 85,
-                    );
-                    if (file != null) {
-                      setModalState(() => pickedImage = File(file.path));
-                    }
-                  },
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: Text(
-                    pickedImage == null
-                        ? t.t('addPhoto')
-                        : pickedImage!.path.split('/').last,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: posting
-                      ? null
-                      : () async {
-                          if (titleCtrl.text.trim().isEmpty) {
-                            AppSnackBar.showError(
-                                context, t.t('titleRequired'));
-                            return;
-                          }
-                          if (isInstallment &&
-                              !InstallmentPostFields.isValid(installmentValues)) {
-                            AppSnackBar.showError(
-                              context, t.t('installmentAmountsInvalid'),
-                            );
-                            return;
-                          }
-                          setModalState(() => posting = true);
-                          try {
-                            final created = await context
-                                .read<FeedProvider>()
-                                .createCustomerPost(
-                                  title: titleCtrl.text,
-                                  content: isInstallment ? null : contentCtrl.text,
-                                  installmentAmounts:
-                                      isInstallment ? Map.of(installmentValues) : null,
-                                  mediaFile: pickedImage,
-                                );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              AppSnackBar.showSuccess(
-                                context,
-                                created.isPending
-                                    ? t.t('postSubmittedPending')
-                                    : t.t('postPublished'),
-                              );
-                            }
-                          } catch (e) {
-                            if (mounted) {
-                              AppSnackBar.showError(
-                                  context, extractApiMessage(e));
-                            }
-                          } finally {
-                            if (ctx.mounted) {
-                              setModalState(() => posting = false);
-                            }
-                          }
-                        },
-                  child: Text(posting ? t.t('loading') : t.t('publishPost')),
-                ),
-              ],
-            ),
-          ),
+    final authorName = authSession?.user.name ?? t.t('socialFeedTitle');
+    final draft = await Navigator.of(context).push<FacebookPostDraft>(
+      MaterialPageRoute<FacebookPostDraft>(
+        fullscreenDialog: true,
+        builder: (_) => FacebookCreatePostScreen(
+          authorName: authorName,
+          canPostInstallments: canPostInstallments,
+          initialImageSource: initialImageSource,
+          initialPickVideo: initialPickVideo,
+          startInstallment: startInstallment,
         ),
       ),
     );
+    if (draft == null || !mounted) return;
+
+    final feed = context.read<FeedProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final pendingMsg = t.t('postSubmittedPending');
+    final publishedMsg = t.t('postPublished');
+
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+
+    try {
+      final created = await feed.createCustomerPost(
+        title: draft.title,
+        content: draft.content,
+        installmentAmounts: draft.installmentAmounts,
+        mediaFile: draft.mediaFile,
+        thumbnailFile: draft.thumbnailFile,
+        sizeSummary: draft.sizeSummary,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF067647),
+          content: Text(created.isPending ? pendingMsg : publishedMsg),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(extractApiMessage(e)),
+        ),
+      );
+    }
   }
 
   Future<void> _openStaffPin() async {
@@ -277,26 +200,36 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
     final isStaff = session?.isStaff == true;
     final isAuthenticated = auth.isAuthenticated;
 
+    final chatUnread = context.select<ChatProvider, int>(
+      (c) => c.threads.fold<int>(0, (sum, item) => sum + item.unreadCount),
+    );
+    final query = _searchController.text.trim().toLowerCase();
+    final visiblePosts = query.isEmpty
+        ? feed.posts
+        : feed.posts.where((p) {
+            return p.title.toLowerCase().contains(query) ||
+                p.content.toLowerCase().contains(query) ||
+                p.authorName.toLowerCase().contains(query) ||
+                p.locationName.toLowerCase().contains(query);
+          }).toList();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF0F2F5),
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
-        elevation: 0.5,
+        elevation: 0.4,
+        titleSpacing: 14,
         title: Row(
           children: [
-            const CircleAvatar(
-              radius: 16,
-              backgroundImage: AssetImage('assets/images/logo.png'),
-            ),
-            const SizedBox(width: 10),
             Flexible(
               child: Text(
                 t.t('socialFeedTitle'),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.w900,
-                  fontSize: 18,
+                  fontSize: 22,
+                  letterSpacing: -0.4,
                   color: Color(0xFF1877F2),
                 ),
               ),
@@ -304,170 +237,280 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: ActionChip(
-              visualDensity: VisualDensity.compact,
-              label: Text(
-                t.t('switchLanguageLabel'),
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-              ),
-              onPressed: () => localeProvider.toggleLanguage(),
-            ),
+          _AppBarCircleBtn(
+            tooltip: t.t('newPostTitle'),
+            icon: Icons.add_rounded,
+            onPressed: () => _openCreatePostSheet(),
           ),
-          if (session == null) ...[
-            IconButton(
-              tooltip: t.t('staffLogin'),
-              onPressed: _openStaffPin,
-              icon: const Icon(Icons.admin_panel_settings_outlined),
+          _AppBarCircleBtn(
+            tooltip: t.t('search'),
+            icon: _showSearchBar ? Icons.close_rounded : Icons.search_rounded,
+            onPressed: () => setState(() {
+              _showSearchBar = !_showSearchBar;
+              if (!_showSearchBar) _searchController.clear();
+            }),
+          ),
+          _AppBarCircleBtn(
+            tooltip: t.t('storageUsageTitle'),
+            icon: Icons.storage_rounded,
+            onPressed: () => showFeedCacheManagerSheet(context),
+          ),
+          _AppBarCircleBtn(
+            tooltip: t.t('inquire'),
+            icon: Icons.chat_bubble_rounded,
+            badgeCount: chatUnread,
+            onPressed: () async {
+              if (!isAuthenticated) {
+                await SocialAuthGate.showAuthModal(context);
+                return;
+              }
+              if (context.mounted) {
+                context.push(
+                  isStaff ? AppRoutes.staffChats : AppRoutes.customerChats,
+                );
+              }
+            },
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Menu',
+            icon: CircleAvatar(
+              radius: 16,
+              backgroundColor: const Color(0xFFE7F3FF),
+              child: isAuthenticated
+                  ? Text(
+                      safeInitial(session?.user.name ?? 'U', fallback: 'U'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1877F2),
+                      ),
+                    )
+                  : const Icon(Icons.menu_rounded,
+                      size: 18, color: Color(0xFF1C1E21)),
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFE7F3FF),
-                  foregroundColor: const Color(0xFF1877F2),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => SocialAuthGate.showAuthModal(context),
-                icon: const Icon(Icons.person_outline_rounded, size: 17),
-                label: Text(
-                  t.t('login'),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-          ] else ...[
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => context.go(isCustomer
+            onSelected: (value) {
+              if (value == 'lang') {
+                localeProvider.toggleLanguage();
+              } else if (value == 'downloader') {
+                openPlaylistsWithPolicy(context);
+              } else if (value == 'dashboard') {
+                context.go(isCustomer
                     ? AppRoutes.customerHome
-                    : AppRoutes.staffDashboard),
-                icon: const Icon(Icons.dashboard_outlined, size: 17),
-                label: Text(t.t('dashboard')),
-              ),
-            ),
-          ],
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _FeedSectionButton(
-                    icon: Icons.dynamic_feed_rounded,
-                    label: t.t('feedTabLabel'),
-                    selected: _activeSection == 0,
-                    onTap: () => setState(() => _activeSection = 0),
+                    : AppRoutes.staffDashboard);
+              } else if (value == 'staff_login') {
+                _openStaffPin();
+              } else if (value == 'login') {
+                SocialAuthGate.showAuthModal(context);
+              }
+            },
+            itemBuilder: (_) => [
+              if (isAuthenticated)
+                PopupMenuItem(
+                  value: 'dashboard',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.dashboard_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Text(t.t('dashboard')),
+                    ],
+                  ),
+                )
+              else ...[
+                PopupMenuItem(
+                  value: 'login',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.login_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Text(t.t('login')),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _FeedSectionButton(
-                    icon: Icons.playlist_play_rounded,
-                    label: t.t('playlistsTabLabel'),
-                    selected: _activeSection == 1,
-                    onTap: () {
-                      setState(() => _activeSection = 1);
-                      final f = context.read<FeedProvider>();
-                      if (f.playlists.isEmpty && !f.playlistsLoading) {
-                        f.loadPlaylists();
-                      }
-                    },
+                PopupMenuItem(
+                  value: 'staff_login',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.admin_panel_settings_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Text(t.t('staffLogin')),
+                    ],
                   ),
                 ),
               ],
-            ),
+              PopupMenuItem(
+                value: 'downloader',
+                child: Row(
+                  children: [
+                    const Icon(Icons.download_for_offline_rounded, size: 18),
+                    const SizedBox(width: 8),
+                    Text(t.t('webDownloaderTitle')),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'lang',
+                child: Row(
+                  children: [
+                    const Icon(Icons.translate_rounded, size: 18),
+                    const SizedBox(width: 8),
+                    Text(t.t('switchLanguageLabel')),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const Divider(height: 1),
-          Expanded(
-            child: _activeSection == 1
-                ? const VideoPlaylistsView()
-                : RefreshIndicator(
-                    onRefresh: () => feed.refresh(),
-                    child: ListView(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.only(bottom: 24),
-                      children: [
-                        _PostComposerBar(
-                          userName:
-                              session?.user.name ?? t.t('socialFeedTitle'),
-                          isGuest: session == null,
-                          onTap: _openCreatePostSheet,
-                        ),
-                        Container(
-                          color: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: SizedBox(
-                            height: 38,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              itemCount: _filters.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (_, index) {
-                                final (key, labelKey) = _filters[index];
-                                final selected = feed.selectedType == key;
-                                return ChoiceChip(
-                                  label: Text(t.t(labelKey)),
-                                  selected: selected,
-                                  onSelected: (_) =>
-                                      feed.refresh(postType: key),
-                                );
-                              },
-                            ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => feed.refresh(),
+        child: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            if (_showSearchBar)
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: TextField(
+                  controller: _searchController,
+                  autofocus: true,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: t.t('searchFeedHint'),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _searchController.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                            onPressed: () =>
+                                setState(() => _searchController.clear()),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (feed.loading && feed.posts.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(child: CircularProgressIndicator()),
-                          )
-                        else if (feed.error != null && feed.posts.isEmpty)
-                          ErrorStateWidget(
-                            message: feed.error!,
-                            onRetry: () => feed.refresh(),
-                          )
-                        else if (feed.posts.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: EmptyStateWidget(
-                                message: t.t('noPostsYet')),
-                          )
-                        else
-                          ...feed.posts.map(
-                            (post) => _FacebookPostCard(
-                              post: post,
-                              isLoggedInCustomer: isAuthenticated,
-                              currentCustomerId: isAuthenticated
-                                  ? (session?.user.id ?? 0)
-                                  : 0,
-                            ),
-                          ),
-                        if (feed.loadingMore)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator()),
-                          ),
-                      ],
+                    filled: true,
+                    fillColor: const Color(0xFFF0F2F5),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
                     ),
                   ),
-          ),
-        ],
+                ),
+              ),
+            _PostComposerBar(
+              userName: session?.user.name ?? t.t('socialFeedTitle'),
+              isGuest: session == null,
+              onTap: () => _openCreatePostSheet(),
+              onPickPhoto: () => _openCreatePostSheet(
+                initialImageSource: ImageSource.gallery,
+              ),
+            ),
+            _FeedHighlightsStrip(
+              userName: session?.user.name ?? t.t('socialFeedTitle'),
+              isStoreStaff: isStaff,
+              posts: feed.posts,
+              onCreateStoreHighlight: () => context.push(AppRoutes.staffFeed),
+              onOpenPostMedia: (post) {
+                if (post.hasVideo) {
+                  _FacebookPostCard(
+                    post: post,
+                    isLoggedInCustomer: isAuthenticated,
+                    currentCustomerId:
+                        isAuthenticated ? (session?.user.id ?? 0) : 0,
+                  )._playPostVideo(context, post);
+                } else {
+                  final imgs = post.displayImageUrls;
+                  if (imgs.isNotEmpty) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        fullscreenDialog: true,
+                        builder: (_) => _FullScreenImageViewer(
+                          images: imgs,
+                          initialIndex: 0,
+                        ),
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+            if (feed.uploadProgress != null)
+              _UploadingPostCard(
+                authorName: session?.user.name ?? t.t('socialFeedTitle'),
+                title: feed.uploadingTitle,
+                progress: feed.uploadProgress!,
+                stage: feed.uploadStage,
+                sizeSummary: feed.uploadingSizeSummary,
+                previewFile: feed.uploadingPreviewFile,
+              ),
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: SizedBox(
+                height: 38,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: _filters.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, index) {
+                    final (key, labelKey) = _filters[index];
+                    final selected = feed.selectedType == key;
+                    return ChoiceChip(
+                      label: Text(t.t(labelKey)),
+                      selected: selected,
+                      onSelected: (_) => feed.refresh(postType: key),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (feed.loading && feed.posts.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (feed.error != null && feed.posts.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ErrorStateWidget(
+                      message:
+                          '${feed.error!}\n(${feed.currentServerUrl.isEmpty ? '-' : feed.currentServerUrl})',
+                      onRetry: () => feed.refresh(),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => context.push(AppRoutes.settings),
+                      icon: const Icon(Icons.settings_outlined, size: 18),
+                      label: Text(t.t('serverSettings')),
+                    ),
+                  ],
+                ),
+              )
+            else if (visiblePosts.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: EmptyStateWidget(message: t.t('noPostsYet')),
+              )
+            else
+              ...visiblePosts.map(
+                (post) => _FacebookPostCard(
+                  post: post,
+                  isLoggedInCustomer: isAuthenticated,
+                  currentCustomerId:
+                      isAuthenticated ? (session?.user.id ?? 0) : 0,
+                ),
+              ),
+            if (feed.loadingMore)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+          ],
+        ),
       ),
       bottomNavigationBar: isCustomer
           ? BottomNavigationBar(
@@ -520,7 +563,7 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                   ],
                 )
               : BottomNavigationBar(
-                  currentIndex: feed.selectedType == 'product_promo' ? 1 : 0,
+                  currentIndex: 0,
                   type: BottomNavigationBarType.fixed,
                   selectedItemColor: const Color(0xFF1877F2),
                   unselectedItemColor: const Color(0xFF667085),
@@ -535,7 +578,7 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                         );
                       }
                     } else if (index == 1) {
-                      feed.refresh(postType: 'product_promo');
+                      await openPlaylistsWithPolicy(context);
                     } else if (index == 2) {
                       await _openCreatePostSheet();
                     } else if (index == 3) {
@@ -562,8 +605,8 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
                       label: t.t('socialNavLabel'),
                     ),
                     BottomNavigationBarItem(
-                      icon: const Icon(Icons.local_offer_outlined),
-                      label: t.t('filterPromotions'),
+                      icon: const Icon(Icons.download_for_offline_rounded),
+                      label: t.t('playlistsTabLabel'),
                     ),
                     BottomNavigationBarItem(
                       icon: const Icon(Icons.add_circle_outline_rounded),
@@ -583,63 +626,58 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
   }
 }
 
-class _FeedSectionButton extends StatelessWidget {
-  const _FeedSectionButton({
+class _AppBarCircleBtn extends StatelessWidget {
+  const _AppBarCircleBtn({
+    required this.tooltip,
     required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
+    required this.onPressed,
+    this.badgeCount = 0,
   });
 
+  final String tooltip;
   final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback onPressed;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFFE7F3FF) : const Color(0xFFF2F4F7),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected
-                ? const Color(0xFF1877F2)
-                : const Color(0xFFE4E7EC),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected
-                  ? const Color(0xFF1877F2)
-                  : const Color(0xFF475467),
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          CircleAvatar(
+            radius: 17,
+            backgroundColor: const Color(0xFFF0F2F5),
+            child: IconButton(
+              tooltip: tooltip,
+              padding: EdgeInsets.zero,
+              icon: Icon(icon, size: 20, color: const Color(0xFF1C1E21)),
+              onPressed: onPressed,
             ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: selected
-                      ? const Color(0xFF1877F2)
-                      : const Color(0xFF344054),
+          ),
+          if (badgeCount > 0)
+            Positioned(
+              right: -2,
+              top: -2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE41E3F),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+                child: Text(
+                  badgeCount > 9 ? '9+' : '$badgeCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -649,11 +687,13 @@ class _PostComposerBar extends StatelessWidget {
   const _PostComposerBar({
     required this.userName,
     required this.onTap,
+    required this.onPickPhoto,
     this.isGuest = false,
   });
 
   final String userName;
   final VoidCallback onTap;
+  final VoidCallback onPickPhoto;
   final bool isGuest;
 
   @override
@@ -661,16 +701,22 @@ class _PostComposerBar extends StatelessWidget {
     final t = AppLocalizations.of(context);
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       margin: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
           CircleAvatar(
+            radius: 20,
             backgroundColor: const Color(0xFFE7F3FF),
-            child: Icon(
-              isGuest ? Icons.person_outline : Icons.edit_outlined,
-              color: const Color(0xFF1877F2),
-            ),
+            child: isGuest
+                ? const Icon(Icons.person_outline, color: Color(0xFF1877F2))
+                : Text(
+                    safeInitial(userName, fallback: 'U'),
+                    style: const TextStyle(
+                      color: Color(0xFF1877F2),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -686,10 +732,361 @@ class _PostComposerBar extends StatelessWidget {
                 ),
                 child: Text(
                   t.t('whatsOnYourMind'),
-                  style: const TextStyle(color: Color(0xFF65676B)),
+                  style: const TextStyle(
+                    color: Color(0xFF65676B),
+                    fontSize: 15,
+                  ),
                 ),
               ),
             ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: t.t('photoLabel'),
+            onPressed: onPickPhoto,
+            icon: const Icon(Icons.photo_library_outlined,
+                color: Color(0xFF45BD62), size: 24),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FeedHighlightsStrip extends StatelessWidget {
+  const _FeedHighlightsStrip({
+    required this.userName,
+    required this.isStoreStaff,
+    required this.posts,
+    required this.onCreateStoreHighlight,
+    required this.onOpenPostMedia,
+  });
+
+  final String userName;
+  final bool isStoreStaff;
+  final List<FeedPostModel> posts;
+  final VoidCallback onCreateStoreHighlight;
+  final ValueChanged<FeedPostModel> onOpenPostMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final mediaPosts = posts
+        .where((p) =>
+            p.displayImageUrls.isNotEmpty ||
+            p.thumbnailUrl.trim().isNotEmpty ||
+            p.hasVideo)
+        .take(10)
+        .toList();
+
+    if (!isStoreStaff && mediaPosts.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final itemCount = (isStoreStaff ? 1 : 0) + mediaPosts.length;
+
+    return Container(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      height: 86,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: itemCount,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          if (isStoreStaff && index == 0) {
+            return GestureDetector(
+              onTap: onCreateStoreHighlight,
+              child: Container(
+                width: 58,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: const Color(0xFFE4E6EB)),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(9),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Container(
+                          width: double.infinity,
+                          color: const Color(0xFFE7F3FF),
+                          child: Center(
+                            child: Text(
+                              safeInitial(userName, fallback: 'S'),
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF1877F2),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 5,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned(
+                              top: -9,
+                              child: Container(
+                                padding: const EdgeInsets.all(1.5),
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const CircleAvatar(
+                                  radius: 8,
+                                  backgroundColor: Color(0xFF1877F2),
+                                  child: Icon(Icons.add,
+                                      size: 11, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(3, 8, 3, 2),
+                              child: Text(
+                                t.t('createStoryLabel'),
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 8.5,
+                                  height: 1.05,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1C1E21),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          final postIndex = isStoreStaff ? index - 1 : index;
+          final post = mediaPosts[postIndex];
+          final coverUrl = post.thumbnailUrl.trim().isNotEmpty
+              ? post.thumbnailUrl.trim()
+              : (post.displayImageUrls.isNotEmpty
+                  ? post.displayImageUrls.first
+                  : '');
+          final localFallback =
+              context.read<FeedProvider>().localPreviewForPost(post.id);
+
+          return GestureDetector(
+            onTap: () => onOpenPostMedia(post),
+            child: Container(
+              width: 58,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E293B),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: const Color(0xFFE4E6EB)),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (coverUrl.isNotEmpty || localFallback != null)
+                      AuthNetworkImage(
+                        url: coverUrl,
+                        localFallbackFile: localFallback,
+                        memCacheWidth: 160,
+                        fit: BoxFit.cover,
+                        showSpinner: false,
+                        fallback: Container(
+                          color: const Color(0xFFE7F3FF),
+                          child: const Center(
+                            child: Icon(
+                              Icons.storefront_rounded,
+                              size: 20,
+                              color: Color(0xFF1877F2),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.12),
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.65),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 4,
+                      left: 4,
+                      child: Container(
+                        padding: const EdgeInsets.all(1),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFF1877F2),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: CircleAvatar(
+                          radius: 7.5,
+                          backgroundColor: const Color(0xFFE7F3FF),
+                          child: ClipOval(
+                            child: AuthNetworkImage(
+                              url: post.authorAvatarUrl,
+                              width: 15,
+                              height: 15,
+                              memCacheWidth: 40,
+                              showSpinner: false,
+                              fallback: Text(
+                                safeInitial(post.authorName, fallback: 'K'),
+                                style: const TextStyle(
+                                  fontSize: 7.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1877F2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (post.hasVideo)
+                      const Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Icon(
+                          Icons.play_circle_fill_rounded,
+                          color: Colors.white,
+                          size: 12,
+                        ),
+                      ),
+                    Positioned(
+                      left: 4,
+                      right: 4,
+                      bottom: 4,
+                      child: Text(
+                        post.authorName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                          shadows: [
+                            Shadow(color: Colors.black45, blurRadius: 3),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _UploadingPostCard extends StatelessWidget {
+  const _UploadingPostCard({
+    required this.authorName,
+    required this.progress,
+    this.title,
+    this.stage,
+    this.sizeSummary,
+    this.previewFile,
+  });
+
+  final String authorName;
+  final double progress;
+  final String? title;
+  final String? stage;
+  final String? sizeSummary;
+  final File? previewFile;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              if (previewFile != null && previewFile!.existsSync()) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    previewFile!,
+                    width: 44,
+                    height: 44,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ] else ...[
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: const Color(0xFFE7F3FF),
+                  child: Text(
+                    safeInitial(authorName, fallback: 'U'),
+                    style: const TextStyle(
+                      color: Color(0xFF1877F2),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      authorName,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    if (title != null && title!.isNotEmpty)
+                      Text(
+                        title!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF65676B),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          FeedUploadProgressBanner(
+            progress: progress,
+            stage: stage,
+            sizeSummary: sizeSummary,
           ),
         ],
       ),
@@ -945,6 +1342,66 @@ class _FacebookPostCard extends StatelessWidget {
     );
   }
 
+  Future<void> _savePostVideoOffline(BuildContext context, FeedPostModel post) async {
+    final rawUrl = post.primaryVideoUrl;
+    if (rawUrl == null || rawUrl.isEmpty) return;
+    final t = AppLocalizations.of(context);
+    final feed = context.read<FeedProvider>();
+    try {
+      await feed.quickSaveVideoLink(
+        rawUrl,
+        videoTitle: post.title.trim().isEmpty ? null : post.title.trim(),
+        defaultPlaylistTitle: t.t('defaultPlaylistTitle'),
+        ownerName: t.t('myDevice'),
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(t.t('videoAddedToPlaylist')),
+          action: SnackBarAction(
+            label: t.t('openPlaylists'),
+            onPressed: () => openPlaylistsWithPolicy(context),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (context.mounted) AppSnackBar.showError(context, extractApiMessage(e));
+    }
+  }
+
+  Future<void> _playPostVideo(BuildContext context, FeedPostModel post) async {
+    final rawUrl = post.primaryVideoUrl;
+    if (rawUrl == null || rawUrl.isEmpty) return;
+    final feed = context.read<FeedProvider>();
+    final cachedFile = await feed.mediaCache.getOrCacheVideoFile(rawUrl);
+    if (!context.mounted) return;
+    final title = post.title.trim().isNotEmpty ? post.title.trim() : 'Video';
+    final playlist = SocialPlaylistModel(
+      id: post.id,
+      uuid: post.uuid,
+      title: title,
+      coverUrl: post.thumbnailUrl,
+      itemsCount: 1,
+      items: [
+        SocialPlaylistItemModel(
+          id: post.id,
+          playlistId: post.id,
+          sourcePlatform: 'direct',
+          sourceUrl: rawUrl,
+          embedUrl: rawUrl,
+          title: title,
+          thumbnailUrl: post.thumbnailUrl,
+          localFilePath: cachedFile?.path,
+        ),
+      ],
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlaylistPlayerScreen(playlist: playlist),
+      ),
+    );
+  }
+
   Future<void> _handleMenuAction(BuildContext context, String action) async {
     final t = AppLocalizations.of(context);
     final feed = context.read<FeedProvider>();
@@ -1092,14 +1549,29 @@ class _FacebookPostCard extends StatelessWidget {
                           ],
                         ],
                       ),
-                      Text(
-                        [
-                          if (post.locationName.isNotEmpty) post.locationName,
-                          if (post.publishedAt.isNotEmpty)
-                            AppFormatters.formatDate(post.publishedAt),
-                        ].join(' • '),
-                        style: const TextStyle(
-                            fontSize: 12, color: Color(0xFF65676B)),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              [
+                                if (post.locationName.isNotEmpty)
+                                  post.locationName,
+                                if (post.publishedAt.isNotEmpty)
+                                  AppFormatters.formatDate(post.publishedAt),
+                              ].join(' • '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12, color: Color(0xFF65676B)),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Icon(
+                            post.isPending ? Icons.lock_clock : Icons.public,
+                            size: 12.5,
+                            color: const Color(0xFF65676B),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1188,22 +1660,143 @@ class _FacebookPostCard extends StatelessWidget {
               ],
             ),
           ),
-          if (images.isNotEmpty) ...[
+          if (post.hasVideo) ...[
             const SizedBox(height: 10),
-            AspectRatio(
-              aspectRatio: 16 / 10,
-              child: PageView.builder(
-                itemCount: images.length,
-                itemBuilder: (_, idx) => AuthNetworkImage(
-                  url: images[idx],
-                  memCacheWidth: 720,
-                  fit: BoxFit.cover,
-                  fallback: Container(
-                    color: const Color(0xFFF0F2F5),
-                    child: const Icon(Icons.image_not_supported_outlined),
-                  ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Column(
+                  children: [
+                    GestureDetector(
+                      onTap: () => _playPostVideo(context, post),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Container(color: const Color(0xFF101828)),
+                            if (post.thumbnailUrl.trim().isNotEmpty ||
+                                context
+                                        .watch<FeedProvider>()
+                                        .localPreviewForPost(post.id) !=
+                                    null)
+                              AuthNetworkImage(
+                                url: post.thumbnailUrl,
+                                localFallbackFile: context
+                                    .watch<FeedProvider>()
+                                    .localPreviewForPost(post.id),
+                                memCacheWidth: 720,
+                                fit: BoxFit.cover,
+                                fallback: const SizedBox.shrink(),
+                              ),
+                            Center(
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.62),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 36,
+                                ),
+                              ),
+                            ),
+                            if (post.primaryVideoUrl != null)
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: FutureBuilder<File?>(
+                                  future: context
+                                      .read<FeedProvider>()
+                                      .mediaCache
+                                      .getCachedVideoFileIfPresent(
+                                          post.primaryVideoUrl!),
+                                  builder: (_, snap) {
+                                    if (snap.data == null) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF067647)
+                                            .withValues(alpha: 0.9),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        t.t('cachedOfflineBadge'),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFF8FAFC),
+                        border: Border(
+                          top: BorderSide(color: Color(0xFFE4E7EC)),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextButton.icon(
+                              onPressed: () => _playPostVideo(context, post),
+                              icon: const Icon(Icons.play_circle_outline_rounded,
+                                  size: 18),
+                              label: Text(
+                                t.t('watchVideoLabel'),
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFE7F3FF),
+                              foregroundColor: const Color(0xFF1877F2),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => _savePostVideoOffline(context, post),
+                            icon: const Icon(
+                                Icons.download_for_offline_rounded,
+                                size: 18),
+                            label: Text(
+                              t.t('saveOfflineShort'),
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ),
+          ],
+          if (images.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _PostImageGallery(
+              images: images,
+              localFallbackFile:
+                  context.watch<FeedProvider>().localPreviewForPost(post.id),
             ),
           ],
           if (post.sharedPost != null)
@@ -1231,10 +1824,34 @@ class _FacebookPostCard extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '${_emojiFor(post.myReaction)} ${post.likesCount}',
-                  style:
-                      const TextStyle(fontSize: 12.5, color: Color(0xFF65676B)),
+                Row(
+                  children: [
+                    if (post.likesCount > 0 || post.myReaction != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF1877F2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          _emojiFor(post.myReaction),
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                    ] else ...[
+                      Text(
+                        _emojiFor(post.myReaction),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      '${post.likesCount}',
+                      style: const TextStyle(
+                          fontSize: 12.5, color: Color(0xFF65676B)),
+                    ),
+                  ],
                 ),
                 Text(
                   '${post.commentsCount} ${t.t('commentsCountLabel')} • ${post.sharesCount} ${t.t('sharesCountLabel')} • ${post.viewsCount} ${t.t('viewsCountLabel')}',
@@ -1337,6 +1954,168 @@ class _FacebookPostCard extends StatelessWidget {
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _PostImageGallery extends StatefulWidget {
+  const _PostImageGallery({
+    required this.images,
+    this.localFallbackFile,
+  });
+
+  final List<String> images;
+  final File? localFallbackFile;
+
+  @override
+  State<_PostImageGallery> createState() => _PostImageGalleryState();
+}
+
+class _PostImageGalleryState extends State<_PostImageGallery> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        AspectRatio(
+          aspectRatio: 16 / 10,
+          child: PageView.builder(
+            itemCount: widget.images.length,
+            onPageChanged: (idx) => setState(() => _index = idx),
+            itemBuilder: (_, idx) => GestureDetector(
+              onTap: () => _openFullScreenViewer(context, idx),
+              child: AuthNetworkImage(
+                url: widget.images[idx],
+                localFallbackFile: idx == 0 ? widget.localFallbackFile : null,
+                memCacheWidth: 720,
+                fit: BoxFit.cover,
+                fallback: Container(
+                  color: const Color(0xFFF3F6FA),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.broken_image_outlined,
+                        size: 36,
+                        color: Color(0xFF98A2B3),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        widget.images[idx].split('/').last,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF667085),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (widget.images.length > 1)
+          Positioned(
+            top: 10,
+            right: 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                '${_index + 1} / ${widget.images.length}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _openFullScreenViewer(BuildContext context, int initialIndex) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => _FullScreenImageViewer(
+          images: widget.images,
+          initialIndex: initialIndex,
+        ),
+      ),
+    );
+  }
+}
+
+class _FullScreenImageViewer extends StatefulWidget {
+  const _FullScreenImageViewer({
+    required this.images,
+    required this.initialIndex,
+  });
+
+  final List<String> images;
+  final int initialIndex;
+
+  @override
+  State<_FullScreenImageViewer> createState() => _FullScreenImageViewerState();
+}
+
+class _FullScreenImageViewerState extends State<_FullScreenImageViewer> {
+  late final PageController _controller;
+  late int _currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _controller = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: widget.images.length > 1
+            ? Text('${_currentIndex + 1} / ${widget.images.length}')
+            : null,
+      ),
+      body: PageView.builder(
+        controller: _controller,
+        itemCount: widget.images.length,
+        onPageChanged: (idx) => setState(() => _currentIndex = idx),
+        itemBuilder: (_, idx) => InteractiveViewer(
+          minScale: 1.0,
+          maxScale: 4.0,
+          child: Center(
+            child: AuthNetworkImage(
+              url: widget.images[idx],
+              fit: BoxFit.contain,
+              fallback: const Icon(
+                Icons.broken_image_outlined,
+                color: Colors.white54,
+                size: 48,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
