@@ -62,8 +62,14 @@ class AuthService {
     );
   }
 
-  Future<AuthResponseModel> staffLogin(
-      {required String username, required String password}) async {
+  Future<AuthResponseModel> staffLogin({
+    required String username,
+    required String password,
+    String? deviceId,
+    String? deviceName,
+    String? platform,
+    String? appVersion,
+  }) async {
     final trimmed = username.trim();
     final isEmail = trimmed.contains('@');
     final res = await _client.post<dynamic>(
@@ -71,6 +77,12 @@ class AuthService {
       data: {
         if (isEmail) 'email': trimmed else 'username': trimmed,
         'password': password,
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        if (deviceName != null && deviceName.isNotEmpty)
+          'device_name': deviceName,
+        if (platform != null && platform.isNotEmpty) 'platform': platform,
+        if (appVersion != null && appVersion.isNotEmpty)
+          'app_version': appVersion,
       },
       options: Options(headers: {'Content-Type': 'application/json'}),
     );
@@ -78,8 +90,14 @@ class AuthService {
     return AuthResponseModel.fromJson(json, userType: 'staff');
   }
 
-  Future<AuthResponseModel> customerLogin(
-      {required String identifier, required String password}) async {
+  Future<AuthResponseModel> customerLogin({
+    required String identifier,
+    required String password,
+    String? deviceId,
+    String? deviceName,
+    String? platform,
+    String? appVersion,
+  }) async {
     final trimmed = identifier.trim();
     final res = await _client.post<dynamic>(
       '/customer/login',
@@ -88,12 +106,49 @@ class AuthService {
         'identifier': trimmed,
         'phone': trimmed,
         'password': password,
-        'device_name': 'flutter-app',
+        'device_name':
+            (deviceName != null && deviceName.isNotEmpty) ? deviceName : 'flutter-app',
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        if (platform != null && platform.isNotEmpty) 'platform': platform,
+        if (appVersion != null && appVersion.isNotEmpty)
+          'app_version': appVersion,
       },
       options: Options(headers: {'Content-Type': 'application/json'}),
     );
     final json = parseMap(res.data);
     return AuthResponseModel.fromJson(json, userType: 'customer');
+  }
+
+  Future<AuthResponseModel> pollDeviceLoginStatus({
+    required int sessionId,
+    required String approvalCode,
+    required String userType,
+  }) async {
+    final res = await _client.get<dynamic>(
+      '/device-login/status',
+      queryParameters: {
+        'session_id': sessionId,
+        'approval_code': approvalCode,
+      },
+    );
+    return AuthResponseModel.fromJson(parseMap(res.data), userType: userType);
+  }
+
+  Future<Map<String, dynamic>> pingDeviceSession({
+    required bool isCustomer,
+    String? deviceId,
+    String? appVersion,
+  }) async {
+    final prefix = isCustomer ? '/customer' : '';
+    final res = await _client.post<dynamic>(
+      '$prefix/device-sessions/ping',
+      data: {
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        if (appVersion != null && appVersion.isNotEmpty)
+          'app_version': appVersion,
+      },
+    );
+    return parseMap(res.data);
   }
 
   Future<AuthResponseModel> customerRegister({

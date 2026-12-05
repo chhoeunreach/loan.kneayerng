@@ -12,6 +12,7 @@ import 'core/network/auth_interceptor.dart';
 import 'core/network/dio_client.dart';
 import 'core/network/realtime_socket_service.dart';
 import 'core/routing/app_router.dart';
+import 'core/services/device_identity_service.dart';
 import 'core/services/firebase_chat_service.dart';
 import 'core/storage/secure_storage_service.dart';
 import 'features/auth/data/auth_repository.dart';
@@ -24,6 +25,7 @@ import 'features/feed/data/feed_repository.dart';
 import 'features/location/data/location_request_repository.dart';
 import 'features/notifications/data/notification_repository.dart';
 import 'features/staff/data/staff_loan_repository.dart';
+import 'providers/app_control_provider.dart';
 import 'providers/auth_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/customer_providers.dart';
@@ -57,6 +59,10 @@ class _Bootstrap extends StatelessWidget {
       providers: [
         Provider<AppConfig>(create: (_) => AppConfig.fromEnvironment()),
         Provider<SecureStorageService>(create: (_) => SecureStorageService()),
+        ProxyProvider<SecureStorageService, DeviceIdentityService>(
+          update: (_, storage, prev) =>
+              prev ?? DeviceIdentityService(storage: storage),
+        ),
         Provider<AuthEventBus>(create: (_) => AuthEventBus()),
         Provider<FirebaseChatService>.value(value: firebaseChat),
         Provider<RealtimeSocketService>(
@@ -69,31 +75,53 @@ class _Bootstrap extends StatelessWidget {
             storage: context.read<SecureStorageService>(),
           )..init(),
         ),
-        ProxyProvider3<ServerProvider, SecureStorageService, AuthEventBus,
-            DioClient>(
-          update: (_, server, storage, authEvents, __) {
+        ProxyProvider5<ServerProvider, SecureStorageService, AuthEventBus,
+            DeviceIdentityService, AppConfig, DioClient>(
+          update: (_, server, storage, authEvents, deviceIdentity, config, __) {
             final interceptor = AuthInterceptor(
               readToken: () async => await storage.read(key: StorageKeys.token),
               readUserType: () async =>
                   await storage.read(key: StorageKeys.userType),
+              readDeviceId: () => deviceIdentity.getDeviceId(),
+              appVersion: config.appVersion,
+              platform: deviceIdentity.platformName(),
               onUnauthorized: () async =>
                   await authEvents.onUnauthorized?.call(),
             );
             return DioClient(
-              config: AppConfig(baseUrl: server.baseUrl),
+              config: AppConfig(
+                baseUrl: server.baseUrl,
+                appVersion: config.appVersion,
+              ),
               interceptors: [interceptor],
             );
           },
         ),
+        ChangeNotifierProxyProvider2<DioClient, AppConfig, AppControlProvider>(
+          create: (context) => AppControlProvider(
+            dioClient: context.read<DioClient>(),
+            config: context.read<AppConfig>(),
+          )..checkAppControl(force: true),
+          update: (_, dio, __, prev) =>
+              (prev ??
+                    AppControlProvider(
+                      dioClient: dio,
+                      config: AppConfig.fromEnvironment(),
+                    ))
+                ..updateClient(dio),
+        ),
         ProxyProvider<DioClient, AuthService>(
           update: (_, dio, __) => AuthService(dio),
         ),
-        ProxyProvider3<AuthService, DioClient, SecureStorageService,
-            AuthRepository>(
-          update: (_, service, dio, storage, __) => AuthRepository(
+        ProxyProvider5<AuthService, DioClient, SecureStorageService,
+            DeviceIdentityService, AppConfig, AuthRepository>(
+          update: (_, service, dio, storage, deviceIdentity, config, __) =>
+              AuthRepository(
             service: service,
             authedClient: dio,
             storage: storage,
+            deviceIdentity: deviceIdentity,
+            appConfig: config,
           ),
         ),
         ProxyProvider<DioClient, CustomerRepository>(
@@ -206,13 +234,15 @@ class _Bootstrap extends StatelessWidget {
                 baseUrl: context.read<ServerProvider>().baseUrl,
                 token: session.token,
               );
+              final deviceIdentity = context.read<DeviceIdentityService>();
               firebase.syncDeviceToken(
                 sessionKey: '${auth.actorType}:${session.user.id}',
-                registerToken: (token, platform) => context
+                registerToken: (token, platform) async => context
                     .read<NotificationRepository>()
                     .registerDeviceToken(
                       isCustomer: session.isCustomer,
                       fcmToken: token,
+                      deviceId: await deviceIdentity.getDeviceId(),
                       platform: platform,
                     ),
               );
@@ -222,11 +252,36 @@ class _Bootstrap extends StatelessWidget {
             return provider;
           },
         ),
-        ChangeNotifierProxyProvider<NotificationRepository,
+        ChangeNotifierProxyProvider2<NotificationRepository, AuthProvider,
             NotificationProvider>(
           create: (context) =>
               NotificationProvider(context.read<NotificationRepository>()),
-          update: (_, repo, prev) => prev ?? NotificationProvider(repo),
+          update: (_, repo, auth, prev) {
+            final provider = (prev ?? NotificationProvider(repo))
+              ..updateRepository(repo);
+            provider.syncAuthSession(
+              authKey: auth.isAuthenticated
+                  ? '${auth.actorType}:${auth.session?.user.id ?? 0}'
+                  : null,
+              isCustomer: auth.session?.isCustomer ?? true,
+            );
+            firebaseChat.setForegroundMessageHandler((msg) {
+              final title = msg.notification?.title ??
+                  (msg.data['title']?.toString() ?? '');
+              final body = msg.notification?.body ??
+                  (msg.data['body']?.toString() ?? '');
+              final event = (msg.data['event'] ?? '').toString().toLowerCase();
+              if (event == 'device_terminated' || event == 'device_rejected') {
+                auth.verifyDeviceSession();
+              }
+              provider.ingestForegroundPush(
+                title: title,
+                body: body,
+                data: msg.data,
+              );
+            });
+            return provider;
+          },
         ),
         ChangeNotifierProxyProvider<LocationRequestRepository,
             LocationRequestProvider>(

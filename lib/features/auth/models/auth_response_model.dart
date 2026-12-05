@@ -2,6 +2,23 @@ import '../../../core/utils/parsers.dart';
 import 'branch_location_model.dart';
 import 'user_model.dart';
 
+class PendingDeviceApprovalException implements Exception {
+  PendingDeviceApprovalException({
+    required this.userType,
+    required this.sessionId,
+    required this.approvalCode,
+    required this.message,
+  });
+
+  final String userType;
+  final int sessionId;
+  final String approvalCode;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class AuthResponseModel {
   AuthResponseModel({
     required this.success,
@@ -14,6 +31,11 @@ class AuthResponseModel {
     this.roles = const [],
     this.locations = const [],
     this.businessId,
+    this.requiresApproval = false,
+    this.sessionId,
+    this.approvalCode = '',
+    this.approvalStatus = '',
+    this.deviceId = '',
   });
 
   final bool success;
@@ -26,6 +48,11 @@ class AuthResponseModel {
   final List<String> roles;
   final List<BranchLocationModel> locations;
   final int? businessId;
+  final bool requiresApproval;
+  final int? sessionId;
+  final String approvalCode;
+  final String approvalStatus;
+  final String deviceId;
 
   factory AuthResponseModel.fromJson(
     Map<String, dynamic> json, {
@@ -54,6 +81,8 @@ class AuthResponseModel {
     );
     final rawBizId = data['business_id'] ?? resolved['business_id'];
     final businessId = rawBizId == null ? null : parseInt(rawBizId);
+    final rawSessionId = data['session_id'];
+    final sessionId = rawSessionId == null ? null : parseInt(rawSessionId);
 
     return AuthResponseModel(
       success: success,
@@ -66,6 +95,11 @@ class AuthResponseModel {
       roles: roles,
       locations: locations,
       businessId: businessId != null && businessId > 0 ? businessId : null,
+      requiresApproval: parseBool(data['requires_approval']),
+      sessionId: sessionId != null && sessionId > 0 ? sessionId : null,
+      approvalCode: parseString(data['approval_code']),
+      approvalStatus: parseString(data['approval_status']),
+      deviceId: parseString(data['device_id']),
     );
   }
 }

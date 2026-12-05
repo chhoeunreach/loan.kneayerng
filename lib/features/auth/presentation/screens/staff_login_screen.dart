@@ -13,6 +13,8 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../models/auth_response_model.dart';
+import '../widgets/device_approval_wait_dialog.dart';
 import '../widgets/login_failure_dialog.dart';
 import '../widgets/login_progress_dialog.dart';
 import '../widgets/login_status_box.dart';
@@ -70,6 +72,17 @@ class _StaffLoginScreenState extends State<StaffLoginScreen> {
           );
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _statusMessage = 'Login successful');
+      AppSnackBar.showSuccess(context, 'Login successful');
+      context.go(AppRoutes.staffDashboard);
+    } on PendingDeviceApprovalException {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      final approved = await showDeviceApprovalWaitDialog(context, auth: auth);
+      if (!mounted || !approved) {
+        setState(() => _statusMessage = null);
+        return;
+      }
       setState(() => _statusMessage = 'Login successful');
       AppSnackBar.showSuccess(context, 'Login successful');
       context.go(AppRoutes.staffDashboard);

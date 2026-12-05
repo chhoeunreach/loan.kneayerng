@@ -13,6 +13,9 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../providers/auth_provider.dart';
+import '../../../feed/presentation/screens/video_download_playlists_screen.dart';
+import '../../models/auth_response_model.dart';
+import '../widgets/device_approval_wait_dialog.dart';
 import '../widgets/login_failure_dialog.dart';
 import '../widgets/login_progress_dialog.dart';
 import '../widgets/login_status_box.dart';
@@ -117,6 +120,21 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           );
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _statusMessage = 'Login successful');
+      AppSnackBar.showSuccess(context, 'Login successful');
+      if (widget.returnToOrigin) {
+        Navigator.of(context).pop(true);
+      } else {
+        context.go(AppRoutes.customerHome);
+      }
+    } on PendingDeviceApprovalException {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      final approved = await showDeviceApprovalWaitDialog(context, auth: auth);
+      if (!mounted || !approved) {
+        setState(() => _statusMessage = null);
+        return;
+      }
       setState(() => _statusMessage = 'Login successful');
       AppSnackBar.showSuccess(context, 'Login successful');
       if (widget.returnToOrigin) {
@@ -293,16 +311,39 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                           label: Text(t.t('createAccount')),
                         ),
                         const SizedBox(height: 6),
-                        TextButton.icon(
-                          onPressed: () {
-                            if (widget.returnToOrigin) {
-                              Navigator.of(context).pop(false);
-                            } else {
-                              context.go(AppRoutes.publicFeed);
-                            }
-                          },
-                          icon: const Icon(Icons.dynamic_feed_outlined),
-                          label: Text(t.t('browsePublicFeed')),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextButton.icon(
+                                onPressed: () {
+                                  if (widget.returnToOrigin) {
+                                    Navigator.of(context).pop(false);
+                                  } else {
+                                    context.go(AppRoutes.publicFeed);
+                                  }
+                                },
+                                icon: const Icon(Icons.dynamic_feed_outlined,
+                                    size: 18),
+                                label: Text(
+                                  t.t('browsePublicFeed'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: TextButton.icon(
+                                onPressed: () =>
+                                    openPlaylistsWithPolicy(context),
+                                icon: const Icon(
+                                    Icons.download_for_offline_outlined,
+                                    size: 18),
+                                label: Text(
+                                  t.t('webDownloaderTitle'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         if (_statusMessage != null) ...[
                           const SizedBox(height: 16),

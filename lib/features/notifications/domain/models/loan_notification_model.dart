@@ -19,6 +19,14 @@ class LoanNotificationModel {
   final bool isRead;
   final String createdAt;
 
+  bool get isAlert =>
+      category == 'admin_alert' || parseBool(data['is_alert']);
+
+  String get severity {
+    final raw = parseString(data['severity']).toLowerCase();
+    return raw.isEmpty ? 'info' : raw;
+  }
+
   LoanNotificationModel copyWith({bool? isRead}) => LoanNotificationModel(
         id: id,
         category: category,

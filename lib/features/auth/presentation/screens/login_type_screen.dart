@@ -5,6 +5,7 @@ import '../../../../core/lang/app_localizations.dart';
 import '../../../../core/routing/app_router.dart';
 import '../../../../core/utils/pin_guard.dart';
 import '../../../../core/widgets/app_button.dart';
+import '../../../feed/presentation/screens/video_download_playlists_screen.dart';
 
 class LoginTypeScreen extends StatefulWidget {
   const LoginTypeScreen({super.key});
@@ -132,6 +133,12 @@ class _LoginTypeScreenState extends State<LoginTypeScreen> {
               AppButton(
                 text: t.t('customerLogin'),
                 onPressed: () => context.push(AppRoutes.customerLogin),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => openPlaylistsWithPolicy(context),
+                icon: const Icon(Icons.download_for_offline_outlined),
+                label: Text(t.t('webDownloaderTitle')),
               ),
               const Spacer(),
               IconButton(

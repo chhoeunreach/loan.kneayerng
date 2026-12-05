@@ -3,10 +3,12 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/constants/storage_keys.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/api_response.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/services/device_identity_service.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../core/utils/parsers.dart';
 import '../models/auth_response_model.dart';
@@ -20,13 +22,29 @@ class AuthRepository {
     required AuthService service,
     required DioClient authedClient,
     required SecureStorageService storage,
+    DeviceIdentityService? deviceIdentity,
+    AppConfig? appConfig,
   })  : _service = service,
         _authedClient = authedClient,
-        _storage = storage;
+        _storage = storage,
+        _deviceIdentity = deviceIdentity,
+        _appConfig = appConfig;
 
   final AuthService _service;
   final DioClient _authedClient;
   final SecureStorageService _storage;
+  final DeviceIdentityService? _deviceIdentity;
+  final AppConfig? _appConfig;
+
+  Future<Map<String, String?>> _deviceMeta() async {
+    final deviceId = await _deviceIdentity?.getDeviceId();
+    return {
+      'deviceId': deviceId,
+      'deviceName': _deviceIdentity?.deviceDisplayName(),
+      'platform': _deviceIdentity?.platformName(),
+      'appVersion': _appConfig?.appVersion,
+    };
+  }
 
   void _debugLog(String message, {Object? error}) {
     if (!kDebugMode) return;
@@ -86,8 +104,22 @@ class AuthRepository {
   Future<AuthSession> loginStaff(
       {required String username, required String password}) async {
     _debugLog('loginStaff() started for $username');
-    final AuthResponseModel response =
-        await _service.staffLogin(username: username, password: password);
+    final meta = await _deviceMeta();
+    final AuthResponseModel response = await _service.staffLogin(
+      username: username,
+      password: password,
+      deviceId: meta['deviceId'],
+      deviceName: meta['deviceName'],
+      platform: meta['platform'],
+      appVersion: meta['appVersion'],
+    );
+    return _completeAuthResponse(response, expectedUserType: UserType.staff.value);
+  }
+
+  Future<AuthSession> _completeAuthResponse(
+    AuthResponseModel response, {
+    required String expectedUserType,
+  }) async {
     if (!response.success) {
       throw ApiException(
         message: response.message.isEmpty
@@ -97,10 +129,39 @@ class AuthRepository {
       );
     }
 
+    if (response.requiresApproval &&
+        response.sessionId != null &&
+        response.approvalCode.isNotEmpty) {
+      throw PendingDeviceApprovalException(
+        userType: expectedUserType,
+        sessionId: response.sessionId!,
+        approvalCode: response.approvalCode,
+        message: response.message.isNotEmpty
+            ? response.message
+            : 'Waiting for administrator approval.',
+      );
+    }
+
     final token = response.token;
     if (token.isEmpty) {
       throw ApiException(
           message: 'Login response missing token', statusCode: 500);
+    }
+
+    await _storage.write(key: StorageKeys.token, value: token);
+    await _storage.write(key: StorageKeys.userType, value: expectedUserType);
+
+    if (expectedUserType == UserType.customer.value) {
+      var user = response.profile;
+      user ??= await fetchCustomerProfile();
+      final session = AuthSession(
+        token: token,
+        userType: UserType.customer.value,
+        user: user,
+        permissions: const [],
+      );
+      await persistSession(session);
+      return session;
     }
 
     final user = response.profile;
@@ -108,10 +169,6 @@ class AuthRepository {
       throw ApiException(
           message: 'Login response missing user profile', statusCode: 500);
     }
-
-    await _storage.write(key: StorageKeys.token, value: token);
-    await _storage.write(
-        key: StorageKeys.userType, value: UserType.staff.value);
 
     var session = AuthSession(
       token: token,
@@ -121,12 +178,10 @@ class AuthRepository {
       roles: response.roles,
       locations: response.locations,
       businessId: response.businessId,
-      selectedLocationId: response.locations.length == 1
-          ? response.locations.first.id
-          : null,
+      selectedLocationId:
+          response.locations.length == 1 ? response.locations.first.id : null,
     );
 
-    // Fetch /me if login payload omitted roles/locations (POS 6.12 integration).
     if (session.locations.isEmpty && session.roles.isEmpty) {
       try {
         session = await fetchStaffMe(session);
@@ -137,6 +192,55 @@ class AuthRepository {
 
     await persistSession(session);
     return session;
+  }
+
+  Future<AuthSession?> pollPendingLogin({
+    required int sessionId,
+    required String approvalCode,
+    required String userType,
+  }) async {
+    final res = await _service.pollDeviceLoginStatus(
+      sessionId: sessionId,
+      approvalCode: approvalCode,
+      userType: userType,
+    );
+    final status = res.approvalStatus.toLowerCase();
+    if (status == 'pending' || !res.success && status.isEmpty) {
+      return null;
+    }
+    if (status == 'rejected' || status == 'terminated') {
+      throw ApiException(
+        message: res.message.isNotEmpty
+            ? res.message
+            : 'Your device login request was rejected or terminated.',
+        statusCode: 403,
+      );
+    }
+    if (status == 'approved' && res.token.isNotEmpty) {
+      return _completeAuthResponse(res, expectedUserType: userType);
+    }
+    return null;
+  }
+
+  Future<bool> verifyDeviceSession({required bool isCustomer}) async {
+    try {
+      final meta = await _deviceMeta();
+      final data = await _service.pingDeviceSession(
+        isCustomer: isCustomer,
+        deviceId: meta['deviceId'],
+        appVersion: meta['appVersion'],
+      );
+      final payload = parseMap(data['data']);
+      if (payload.containsKey('active') && payload['active'] == false) {
+        return false;
+      }
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) return false;
+      return true;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<AuthSession> fetchStaffMe(AuthSession current) async {
@@ -178,38 +282,16 @@ class AuthRepository {
   Future<AuthSession> loginCustomer(
       {required String identifier, required String password}) async {
     _debugLog('loginCustomer() started for $identifier');
+    final meta = await _deviceMeta();
     final AuthResponseModel response = await _service.customerLogin(
-        identifier: identifier, password: password);
-    if (!response.success) {
-      throw ApiException(
-        message: response.message.isEmpty
-            ? 'Incorrect username or password'
-            : response.message,
-        statusCode: 401,
-      );
-    }
-
-    final token = response.token;
-    if (token.isEmpty) {
-      throw ApiException(
-          message: 'Login response missing token', statusCode: 500);
-    }
-
-    await _storage.write(key: StorageKeys.token, value: token);
-    await _storage.write(
-        key: StorageKeys.userType, value: UserType.customer.value);
-
-    var user = response.profile;
-    user ??= await fetchCustomerProfile();
-
-    final session = AuthSession(
-      token: token,
-      userType: UserType.customer.value,
-      user: user,
-      permissions: const [],
+      identifier: identifier,
+      password: password,
+      deviceId: meta['deviceId'],
+      deviceName: meta['deviceName'],
+      platform: meta['platform'],
+      appVersion: meta['appVersion'],
     );
-    await persistSession(session);
-    return session;
+    return _completeAuthResponse(response, expectedUserType: UserType.customer.value);
   }
 
   Future<AuthSession> registerCustomer({

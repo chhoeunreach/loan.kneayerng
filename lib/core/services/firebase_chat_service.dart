@@ -27,12 +27,18 @@ class FirebaseChatService {
   String? _lastSyncedSessionKey;
   int? _pendingThreadId;
   void Function(int threadId)? _onNotificationThreadTap;
+  void Function(RemoteMessage message)? _foregroundMessageHandler;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundMsgSub;
   StreamSubscription<RemoteMessage>? _openedAppSub;
 
   bool get isReady => _ready;
   String? get fcmToken => _fcmToken;
+
+  void setForegroundMessageHandler(
+      void Function(RemoteMessage message)? handler) {
+    _foregroundMessageHandler = handler;
+  }
 
   void setNotificationTapHandler(void Function(int threadId)? handler) {
     _onNotificationThreadTap = handler;
@@ -86,6 +92,7 @@ class FirebaseChatService {
       _foregroundMsgSub?.cancel();
       _foregroundMsgSub = FirebaseMessaging.onMessage.listen((msg) {
         onForegroundMessage?.call(msg);
+        _foregroundMessageHandler?.call(msg);
       });
 
       _openedAppSub?.cancel();

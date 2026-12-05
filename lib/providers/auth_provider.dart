@@ -5,6 +5,7 @@ import '../core/network/api_exception.dart';
 import '../core/network/auth_event_bus.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/auth/data/auth_service.dart';
+import '../features/auth/models/auth_response_model.dart';
 import '../features/auth/models/auth_session.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -22,11 +23,13 @@ class AuthProvider extends ChangeNotifier {
   final AuthEventBus _authEvents;
 
   AuthSession? _session;
+  PendingDeviceApprovalException? _pendingApproval;
   bool _initializing = true;
   bool _loading = false;
   String? _error;
 
   AuthSession? get session => _session;
+  PendingDeviceApprovalException? get pendingApproval => _pendingApproval;
   bool get isAuthenticated => _session != null && _session!.token.isNotEmpty;
   String get actorType => (_session?.isStaff ?? false) ? 'staff' : 'customer';
   bool get initializing => _initializing;
@@ -139,12 +142,49 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  void clearPendingApproval() {
+    _pendingApproval = null;
+    notifyListeners();
+  }
+
+  Future<bool> pollPendingApproval() async {
+    final pending = _pendingApproval;
+    if (pending == null) return false;
+    final completed = await _repository.pollPendingLogin(
+      sessionId: pending.sessionId,
+      approvalCode: pending.approvalCode,
+      userType: pending.userType,
+    );
+    if (completed == null) return false;
+    _session = completed;
+    _pendingApproval = null;
+    _error = null;
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> verifyDeviceSession() async {
+    final current = _session;
+    if (current == null || current.token.isEmpty) return;
+    final active = await _repository.verifyDeviceSession(
+      isCustomer: current.isCustomer,
+    );
+    if (!active) {
+      await logout();
+    }
+  }
+
   Future<void> _run(Future<void> Function() action) async {
     _loading = true;
     _error = null;
+    _pendingApproval = null;
     notifyListeners();
     try {
       await action();
+    } on PendingDeviceApprovalException catch (e) {
+      _pendingApproval = e;
+      _error = null;
+      rethrow;
     } on ApiException catch (e) {
       _error = extractApiMessage(e);
       rethrow;

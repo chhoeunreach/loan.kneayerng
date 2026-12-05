@@ -13,6 +13,7 @@ import '../../../../providers/customer_providers.dart';
 import '../../../../providers/location_request_provider.dart';
 import '../../../../providers/notification_provider.dart';
 import '../../../../shared/widgets/state_widgets.dart';
+import '../../../feed/presentation/screens/video_download_playlists_screen.dart';
 import '../../../location/presentation/widgets/customer_location_banner.dart';
 
 class CustomerDashboardScreen extends StatefulWidget {
@@ -45,6 +46,11 @@ class _CustomerDashboardScreenState extends State<CustomerDashboardScreen> {
       appBar: AppBar(
         title: const Text('My Loans'),
         actions: [
+          IconButton(
+            tooltip: t.t('webDownloaderTitle'),
+            onPressed: () => openPlaylistsWithPolicy(context),
+            icon: const Icon(Icons.download_for_offline_outlined),
+          ),
           Stack(
             alignment: Alignment.center,
             children: [
@@ -210,6 +216,15 @@ class _CustomerDashboardScreenState extends State<CustomerDashboardScreen> {
                     onTap: () => context.push(AppRoutes.customerChats),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickAction(
+                    icon: Icons.download_for_offline_outlined,
+                    label: t.t('webDownloaderTitle'),
+                    color: const Color(0xFF1877F2),
+                    onTap: () => openPlaylistsWithPolicy(context),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 16),
@@ -306,9 +321,13 @@ class _QuickAction extends StatelessWidget {
         children: [
           Icon(icon, color: color, size: 25),
           const SizedBox(height: 5),
-          Text(label,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
+          ),
         ],
       ),
     );

@@ -9,6 +9,7 @@ class StorageKeys {
   static const selectedLocationId = 'auth_selected_location_id';
   static const customBaseUrl = 'settings_custom_base_url';
   static const appLocale = 'settings_app_locale';
+  static const deviceId = 'device_unique_id';
 }
 
 enum UserType {
