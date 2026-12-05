@@ -42,7 +42,7 @@ class NotificationProvider extends ChangeNotifier {
 
     unawaited(refresh(isCustomer: isCustomer));
     _pollTimer = Timer.periodic(
-      const Duration(seconds: 30),
+      const Duration(seconds: 15),
       (_) => unawaited(refresh(isCustomer: _isCustomer, silent: true)),
     );
   }
@@ -53,8 +53,11 @@ class NotificationProvider extends ChangeNotifier {
     Map<String, dynamic> data = const {},
   }) {
     final category = parseString(data['category']).toLowerCase();
-    final isAlertPush =
-        category == 'admin_alert' || parseBool(data['is_alert']);
+    final threadId = parseInt(
+        data['thread_id'] ?? data['chat_thread_id'] ?? data['threadId']);
+    final isAlertPush = category == 'admin_alert' ||
+        parseBool(data['is_alert']) ||
+        (category == 'chat' && threadId > 0);
     if (!isAlertPush && title.trim().isEmpty && body.trim().isEmpty) return;
 
     if (isAlertPush) {
@@ -62,8 +65,10 @@ class NotificationProvider extends ChangeNotifier {
       if (rawId > 0 && _shownAlertIds.contains(rawId)) return;
       _activeAlert = LoanNotificationModel(
         id: rawId,
-        category: category.isEmpty ? 'admin_alert' : category,
-        title: title.isEmpty ? 'Notice' : title,
+        category: category.isEmpty ? (threadId > 0 ? 'chat' : 'admin_alert') : category,
+        title: title.isEmpty
+            ? (threadId > 0 ? 'New Support Message' : 'Notice')
+            : title,
         body: body,
         data: Map<String, dynamic>.from(data),
         isRead: false,

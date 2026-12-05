@@ -107,7 +107,7 @@ class _PublicFeedScreenState extends State<PublicFeedScreen> {
     if (!allowed || !mounted) return;
 
     final authSession = context.read<AuthProvider>().session;
-    var canPostInstallments = false;
+    var canPostInstallments = authSession != null && !authSession.isCustomer;
     if (authSession?.isCustomer == true) {
       try {
         final settings = await context

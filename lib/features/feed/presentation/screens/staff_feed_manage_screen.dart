@@ -17,7 +17,9 @@ import '../widgets/feed_composer_widgets.dart';
 import '../widgets/installment_post_fields.dart';
 
 class StaffFeedManageScreen extends StatefulWidget {
-  const StaffFeedManageScreen({super.key});
+  const StaffFeedManageScreen({super.key, this.openCreateOnLoad = false});
+
+  final bool openCreateOnLoad;
 
   @override
   State<StaffFeedManageScreen> createState() => _StaffFeedManageScreenState();
@@ -32,7 +34,12 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _load();
+      if (widget.openCreateOnLoad && mounted) {
+        _openCreateDialog();
+      }
+    });
   }
 
   Future<void> _load() async {
@@ -157,9 +164,42 @@ class _StaffFeedManageScreenState extends State<StaffFeedManageScreen> {
                 TextField(
                   controller: titleCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Title',
+                    labelText: 'Title / ឈ្មោះទំនិញ',
                     border: OutlineInputBorder(),
                   ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final calcResult =
+                        await showInstallmentCaptionCalculatorSheet(
+                      ctx,
+                      initialTitle: titleCtrl.text.trim(),
+                      initialPrice: (postType == 'installment'
+                              ? installmentValues['price']
+                              : priceCtrl.text.trim()) ??
+                          '',
+                      allowInstallmentPost: true,
+                    );
+                    if (calcResult == null || !ctx.mounted) return;
+                    setModalState(() {
+                      if (calcResult.title.isNotEmpty) {
+                        titleCtrl.text = calcResult.title;
+                      }
+                      priceCtrl.text = calcResult.price;
+                      monthlyCtrl.text =
+                          calcResult.amounts['monthly_12'] ?? '';
+                      contentCtrl.text = calcResult.caption;
+                      installmentValues
+                        ..clear()
+                        ..addAll(calcResult.amounts);
+                      if (calcResult.useInstallmentPost) {
+                        postType = 'installment';
+                      }
+                    });
+                  },
+                  icon: const Icon(Icons.calculate_outlined, size: 18),
+                  label: Text(AppLocalizations.of(ctx).t('calcInstallmentLabel')),
                 ),
                 const SizedBox(height: 10),
                 if (postType == 'installment') ...[

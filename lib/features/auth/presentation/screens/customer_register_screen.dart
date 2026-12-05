@@ -10,7 +10,6 @@ import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../../providers/locale_provider.dart';
-import '../widgets/telegram_login_button.dart';
 
 class CustomerRegisterScreen extends StatefulWidget {
   const CustomerRegisterScreen({
@@ -239,17 +238,7 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                       onPressed: _submit,
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  TelegramLoginButton(
-                    label: t.t('continueWithTelegram'),
-                    returnToOrigin: widget.returnToOrigin,
-                    onVerified: widget.returnToOrigin
-                        ? () {
-                            if (context.mounted) Navigator.of(context).pop(true);
-                          }
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   TextButton(
                     onPressed: () {
                       if (widget.returnToOrigin) {

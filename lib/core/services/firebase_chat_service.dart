@@ -6,6 +6,15 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (_) {}
+}
+
 /// Coordinates Cloud Firestore real-time chat signals and Firebase Cloud
 /// Messaging (FCM) device token sync with safe fallback when native Firebase
 /// config (`google-services.json` / `GoogleService-Info.plist`) is not yet added.
@@ -80,6 +89,8 @@ class FirebaseChatService {
         }
         _ready = true;
       }
+
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
       final messaging = _messaging;
       await messaging.requestPermission(

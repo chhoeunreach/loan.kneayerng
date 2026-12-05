@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core/lang/app_localizations.dart';
+import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'features/notifications/domain/models/loan_notification_model.dart';
 import 'providers/app_control_provider.dart';
@@ -21,10 +23,24 @@ class KneaYerngLoanApp extends StatefulWidget {
 
 class _KneaYerngLoanAppState extends State<KneaYerngLoanApp>
     with WidgetsBindingObserver {
+  String _lastChimedAlertKey = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _chimeForAlert(LoanNotificationModel? alert) {
+    if (alert == null) return;
+    final key = '${alert.id}:${alert.createdAt}';
+    if (_lastChimedAlertKey == key) return;
+    _lastChimedAlertKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      HapticFeedback.heavyImpact();
+      SystemSound.play(SystemSoundType.alert);
+    });
   }
 
   @override
@@ -110,14 +126,29 @@ class _KneaYerngLoanAppState extends State<KneaYerngLoanApp>
                 Expanded(child: child ?? const SizedBox.shrink()),
               ],
             ),
-            if (activeAlert != null)
-              _AdminAlertOverlay(
-                alert: activeAlert,
-                l10n: l10n,
-                onDismiss: () => notifications.dismissAlert(
-                  isCustomer: auth.session?.isCustomer ?? true,
-                ),
-              ),
+            if (activeAlert != null) ...[
+              Builder(builder: (overlayContext) {
+                _chimeForAlert(activeAlert);
+                final tid = activeAlert.threadId;
+                return _AdminAlertOverlay(
+                  alert: activeAlert,
+                  l10n: l10n,
+                  onOpenChat: (tid != null && tid > 0 && auth.isAuthenticated)
+                      ? () {
+                          final isCust = auth.session?.isCustomer ?? true;
+                          notifications.dismissAlert(isCustomer: isCust);
+                          final route = isCust
+                              ? AppRoutes.customerChatDetail
+                              : AppRoutes.staffChatDetail;
+                          router.push(route.replaceAll(':id', '$tid'));
+                        }
+                      : null,
+                  onDismiss: () => notifications.dismissAlert(
+                    isCustomer: auth.session?.isCustomer ?? true,
+                  ),
+                );
+              }),
+            ],
           ],
         );
       },
@@ -321,37 +352,46 @@ class _AdminAlertOverlay extends StatelessWidget {
     required this.alert,
     required this.l10n,
     required this.onDismiss,
+    this.onOpenChat,
   });
 
   final LoanNotificationModel alert;
   final AppLocalizations l10n;
   final VoidCallback onDismiss;
+  final VoidCallback? onOpenChat;
 
   @override
   Widget build(BuildContext context) {
+    final isChat = alert.isChatMessage;
     final severity = alert.severity;
-    final (Color accent, IconData icon, String badgeText) = switch (severity) {
-      'urgent' => (
-          Colors.red.shade700,
-          Icons.notification_important,
-          l10n.t('alertUrgentLabel'),
-        ),
-      'warning' => (
-          Colors.orange.shade700,
-          Icons.warning_amber_rounded,
-          l10n.t('alertWarningLabel'),
-        ),
-      'promo' => (
-          const Color(0xFF7C3AED),
-          Icons.campaign_outlined,
-          l10n.t('alertInfoLabel'),
-        ),
-      _ => (
-          const Color(0xFF1E56A0),
-          Icons.notifications_active_outlined,
-          l10n.t('alertInfoLabel'),
-        ),
-    };
+    final (Color accent, IconData icon, String badgeText) = isChat
+        ? (
+            const Color(0xFF059669),
+            Icons.chat_bubble_outline_rounded,
+            l10n.t('chatMessageAlertLabel'),
+          )
+        : switch (severity) {
+            'urgent' => (
+                Colors.red.shade700,
+                Icons.notification_important,
+                l10n.t('alertUrgentLabel'),
+              ),
+            'warning' => (
+                Colors.orange.shade700,
+                Icons.warning_amber_rounded,
+                l10n.t('alertWarningLabel'),
+              ),
+            'promo' => (
+                const Color(0xFF7C3AED),
+                Icons.campaign_outlined,
+                l10n.t('alertInfoLabel'),
+              ),
+            _ => (
+                const Color(0xFF1E56A0),
+                Icons.notifications_active_outlined,
+                l10n.t('alertInfoLabel'),
+              ),
+          };
 
     return Material(
       color: Colors.black54,
@@ -416,14 +456,35 @@ class _AdminAlertOverlay extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: accent),
-                        onPressed: onDismiss,
-                        child: Text(l10n.t('alertDialogDismiss')),
+                    if (onOpenChat != null) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          style:
+                              FilledButton.styleFrom(backgroundColor: accent),
+                          onPressed: onOpenChat,
+                          icon: const Icon(Icons.chat_rounded, size: 18),
+                          label: Text(l10n.t('openChatLabel')),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: TextButton(
+                          onPressed: onDismiss,
+                          child: Text(l10n.t('alertDialogDismiss')),
+                        ),
+                      ),
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          style:
+                              FilledButton.styleFrom(backgroundColor: accent),
+                          onPressed: onDismiss,
+                          child: Text(l10n.t('alertDialogDismiss')),
+                        ),
+                      ),
                   ],
                 ),
               ),

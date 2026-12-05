@@ -22,6 +22,14 @@ class LoanNotificationModel {
   bool get isAlert =>
       category == 'admin_alert' || parseBool(data['is_alert']);
 
+  int? get threadId {
+    final id = parseInt(
+        data['thread_id'] ?? data['chat_thread_id'] ?? data['threadId']);
+    return id > 0 ? id : null;
+  }
+
+  bool get isChatMessage => category == 'chat' && threadId != null;
+
   String get severity {
     final raw = parseString(data['severity']).toLowerCase();
     return raw.isEmpty ? 'info' : raw;

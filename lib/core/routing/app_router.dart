@@ -226,8 +226,14 @@ GoRouter createRouter(AuthProvider auth, {FeedProvider? feed}) {
           path: AppRoutes.staffPaymentProofs,
           builder: (_, __) => const StaffPaymentProofsScreen()),
       GoRoute(
-          path: AppRoutes.staffFeed,
-          builder: (_, __) => const StaffFeedManageScreen()),
+        path: AppRoutes.staffFeed,
+        builder: (_, state) {
+          final extra = state.extra is Map ? state.extra as Map : const {};
+          return StaffFeedManageScreen(
+            openCreateOnLoad: extra['openCreate'] == true,
+          );
+        },
+      ),
       GoRoute(
           path: AppRoutes.staffChats,
           builder: (_, __) => const StaffChatInboxScreen()),

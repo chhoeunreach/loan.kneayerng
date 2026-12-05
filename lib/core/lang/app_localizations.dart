@@ -252,6 +252,15 @@ class AppLocalizations {
     'alertUrgentLabel': 'URGENT ALERT',
     'alertWarningLabel': 'WARNING',
     'alertInfoLabel': 'NOTICE',
+    'openChatLabel': 'Open Chat',
+    'chatMessageAlertLabel': 'NEW MESSAGE',
+    'calcInstallmentLabel': 'Installment Calculator',
+    'calculateNowLabel': 'Calculate',
+    'productNameLabel': 'Product Name',
+    'insertCaptionLabel': 'Insert Caption',
+    'captionCopied': 'Caption copied',
+    'expandLabel': 'Expand',
+    'collapseLabel': 'Hide',
   };
 
   static const _km = <String, String>{
@@ -488,6 +497,15 @@ class AppLocalizations {
     'alertUrgentLabel': 'សេចក្ដីជូនដំណឹងបន្ទាន់',
     'alertWarningLabel': 'ការព្រមាន',
     'alertInfoLabel': 'សេចក្ដីជូនដំណឹង',
+    'openChatLabel': 'បើកការជជែក',
+    'chatMessageAlertLabel': 'សារថ្មី',
+    'calcInstallmentLabel': 'គណនារំលស់',
+    'calculateNowLabel': 'គណនា',
+    'productNameLabel': 'ឈ្មោះទំនិញ',
+    'insertCaptionLabel': 'ដាក់ចូល Caption',
+    'captionCopied': 'បានចម្លង Caption រួចរាល់',
+    'expandLabel': 'ពន្លា',
+    'collapseLabel': 'លាក់',
   };
 
   String t(String key) {

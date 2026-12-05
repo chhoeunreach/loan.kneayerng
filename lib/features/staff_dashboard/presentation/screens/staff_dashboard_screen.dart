@@ -314,6 +314,9 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
     _QuickAction(
         'News Feed', Icons.dynamic_feed, AppRoutes.staffFeed, Colors.deepPurple,
         permission: 'loan.feed.view'),
+    _QuickAction('គណនារំលស់', Icons.calculate_outlined, AppRoutes.staffFeed,
+        Color(0xFF0EA5E9),
+        permission: 'loan.feed.view', extra: {'openCreate': true}),
     _QuickAction(
         'Visits', Icons.location_on, AppRoutes.staffVisitCreate, Colors.orange),
     _QuickAction('GPS', Icons.map, AppRoutes.staffGps, Colors.teal,
@@ -919,7 +922,7 @@ class _QuickActionGrid extends StatelessWidget {
         final item = items[index];
         return InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => context.push(item.route),
+          onTap: () => context.push(item.route, extra: item.extra),
           child: Column(
             children: [
               Expanded(
@@ -962,11 +965,12 @@ class _QuickActionGrid extends StatelessWidget {
 
 class _QuickAction {
   const _QuickAction(this.title, this.icon, this.route, this.color,
-      {this.permission});
+      {this.permission, this.extra});
 
   final String title;
   final IconData icon;
   final String route;
   final Color color;
   final String? permission;
+  final Object? extra;
 }

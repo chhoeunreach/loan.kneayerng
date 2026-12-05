@@ -138,6 +138,33 @@ class _FacebookCreatePostScreenState extends State<FacebookCreatePostScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _openInstallmentCalculator() async {
+    final result = await showInstallmentCaptionCalculatorSheet(
+      context,
+      initialTitle: _titleCtrl.text.trim(),
+      initialPrice: _installmentValues['price'] ?? '',
+      allowInstallmentPost: widget.canPostInstallments,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (result.title.isNotEmpty) {
+        _titleCtrl.text = result.title;
+        _showCustomTitle = true;
+      }
+      if (result.useInstallmentPost && widget.canPostInstallments) {
+        _isInstallment = true;
+        _selectedBgIndex = 0;
+        _installmentValues
+          ..clear()
+          ..addAll(result.amounts);
+      } else {
+        _isInstallment = false;
+        _selectedBgIndex = 0;
+        _bodyCtrl.text = result.caption;
+      }
+    });
+  }
+
   bool get _canSubmit {
     if (_preparingMedia) return false;
     if (_isInstallment) {
@@ -371,6 +398,13 @@ class _FacebookCreatePostScreenState extends State<FacebookCreatePostScreen> {
                               onTap: () => setState(
                                 () => _showCustomTitle = !_showCustomTitle,
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            _MetaPill(
+                              icon: Icons.calculate_outlined,
+                              label: t.t('calcInstallmentLabel'),
+                              selected: false,
+                              onTap: _openInstallmentCalculator,
                             ),
                             if (widget.canPostInstallments) ...[
                               const SizedBox(width: 8),
@@ -617,6 +651,12 @@ class _FacebookCreatePostScreenState extends State<FacebookCreatePostScreen> {
                       icon: const Icon(Icons.color_lens_outlined,
                           color: Color(0xFF8B5CF6)),
                     ),
+                    IconButton(
+                      tooltip: t.t('calcInstallmentLabel'),
+                      onPressed: _openInstallmentCalculator,
+                      icon: const Icon(Icons.calculate_outlined,
+                          color: Color(0xFF0EA5E9)),
+                    ),
                     if (widget.canPostInstallments)
                       IconButton(
                         tooltip: t.t('installmentPost'),
@@ -680,6 +720,13 @@ class _FacebookCreatePostScreenState extends State<FacebookCreatePostScreen> {
                                   (_selectedBgIndex + 1) % _bgPresets.length;
                             }
                           }),
+                        ),
+                        const SizedBox(width: 10),
+                        _BottomDockCard(
+                          icon: Icons.calculate_outlined,
+                          iconColor: const Color(0xFF0EA5E9),
+                          label: t.t('calcInstallmentLabel'),
+                          onTap: _openInstallmentCalculator,
                         ),
                       ],
                     ),

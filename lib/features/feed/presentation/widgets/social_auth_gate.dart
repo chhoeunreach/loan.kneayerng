@@ -7,7 +7,6 @@ import '../../../../core/lang/app_localizations.dart';
 import '../../../../providers/auth_provider.dart';
 import '../../../auth/presentation/screens/customer_login_screen.dart';
 import '../../../auth/presentation/screens/customer_register_screen.dart';
-import '../../../auth/presentation/widgets/telegram_login_button.dart';
 
 /// Centralized Authentication Gate for Social Platform interactive actions.
 ///
@@ -229,16 +228,6 @@ class _SocialAuthGateSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          TelegramLoginButton(
-            label: t.t('continueWithTelegram'),
-            returnToOrigin: true,
-            onVerified: () {
-              if (context.mounted) {
-                Navigator.of(context).pop(true);
-              }
-            },
-          ),
-          const SizedBox(height: 6),
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: Text(

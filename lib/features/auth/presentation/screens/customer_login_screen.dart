@@ -19,7 +19,6 @@ import '../widgets/device_approval_wait_dialog.dart';
 import '../widgets/login_failure_dialog.dart';
 import '../widgets/login_progress_dialog.dart';
 import '../widgets/login_status_box.dart';
-import '../widgets/telegram_login_button.dart';
 
 import 'customer_register_screen.dart';
 
@@ -278,16 +277,6 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        TelegramLoginButton(
-                          label: t.t('continueWithTelegram'),
-                          returnToOrigin: widget.returnToOrigin,
-                          onVerified: widget.returnToOrigin
-                              ? () {
-                                  if (mounted) Navigator.of(context).pop(true);
-                                }
-                              : null,
-                        ),
-                        const SizedBox(height: 10),
                         OutlinedButton.icon(
                           onPressed: () async {
                             if (widget.returnToOrigin) {
